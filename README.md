@@ -33,8 +33,8 @@ the Mod Manager.
 
 The canonical mod version is `Mod/metadata.lua`.
 
-Version 16 is published on Steam and Paradox Mods (Paradox version 3, shown
-as 0.00-015: the Mod Editor saves after a Paradox upload, which bumped the
+Version 18 is published on Steam and Paradox Mods (Paradox version 4, shown
+as 0.00-017: the Mod Editor saves after a Paradox upload, which bumped the
 version before the Steam upload). It targets Surviving Mars Relaunched
 **1.2** (Lua revision 411514),
 whose playset mod manager replaced the old Installed Mods template,

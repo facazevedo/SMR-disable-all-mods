@@ -7,7 +7,7 @@ return PlaceObj('ModDef', {
 	'last_changes', "New Delete all mods button, to the right of Disable all mods. After a warning with OK and Cancel, it deletes all mods except Disable All Mods, as each mod's trash button does: local mods are permanently deleted from your local Mods folder and Steam and Paradox mods are unsubscribed.",
 	'id', "DisableAllMods",
 	'author', "fredware",
-	'version', 17,
+	'version', 18,
 	'lua_revision', 350453,
 	'saved_with_revision', 411514,
 	'code', {
@@ -20,10 +20,10 @@ return PlaceObj('ModDef', {
 		"Code/dam_lifecycle.lua",
 		"Code/DisableAllMods.lua",
 	},
-	'saved', 1797252245,
-	'code_hash', 3102895358627129868,
-	'data_size', 2276001,
+	'saved', 1797261577,
+	'code_hash', 3786014615898752404,
+	'data_size', 2285447,
 	'pdx_id', 153351,
-	'pdx_version', "3",
+	'pdx_version', "4",
 	'steam_id', "3774857377",
 })
