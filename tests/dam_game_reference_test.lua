@@ -16,6 +16,8 @@ local manager_source = read_reference("CommonLua/Libs/ModManager/ModManager.lua"
 local mod_source = read_reference("CommonLua/Modding/Mod.lua")
 local page_source = read_reference("CommonLua/Libs/ModManager/Classes/XDef/ModManagerMainContent.generated.lua")
 local enable_source = read_reference("CommonLua/Libs/ModManager/Classes/XDef/ModManagerButtonEnable.generated.lua")
+local subscribe_source = read_reference("CommonLua/Libs/ModManager/Classes/XDef/ModManagerButtonSubscribeBase.generated.lua")
+local prompt_source = read_reference("CommonLua/Libs/ModManager/Classes/XDef/ModManagerPromptQuestion.generated.lua")
 
 local function source_between(source, first, last_signature)
 	local start = assert(source:find(first, 1, true), first)
@@ -41,13 +43,28 @@ assert(manager_source:find("self.edited_playset = mod_manager.active_playset", 1
 	"the Mod Manager no longer edits the active playset in place")
 assert(manager_source:find("active_playset:AsyncSyncEnabledMods(self.synced_playset)", 1, true),
 	"closing the Mod Manager no longer syncs the playset")
+-- Delete all mods repeats the game's own per-mod trash button.
+assert(subscribe_source:find('return "delete"', 1, true) and subscribe_source:find('GetProvider() == "local"', 1, true),
+	"the per-mod button no longer deletes local mods")
+assert(subscribe_source:find("g_ModManager:QueueUninstall(action.mod_data)", 1, true), "the per-mod delete no longer queues an uninstall")
+assert(subscribe_source:find("g_ModManager:UnsubscribeMod(action.mod_data)", 1, true), "the per-mod unsubscribe changed")
+assert(manager_source:find("delete = { \"PrerequisiteDeleteConfirmed\", \"PrerequisiteDisabled\" }", 1, true),
+	"deleting a mod no longer requires it to be disabled first")
+assert(manager_source:find("ok_color = RGBA(242, 23, 72, 255)", 1, true), "the game's Delete prompt colors changed")
+assert(manager_source:find("function ModManager:QueueUnsubscribedUninstalls(provider)", 1, true),
+	"unsubscribed Steam and Paradox mods are no longer uninstalled")
+assert(manager_source:find("local function InternalQueueAdd", 1, true) and
+	manager_source:find("Msg(mod_manager.thread_update)", 1, true), "queueing no longer wakes the mod manager thread")
+for _, field in ipairs({ "<text>", "<cancel_text>", "context.cancel_text", "context.ok_color", "context.ok_rollover_color" }) do
+	assert(prompt_source:find(field, 1, true), "ModManagerPromptQuestion no longer reads " .. field)
+end
 assert(mod_source:find('Msg("ModUnloadLua", mod_def.id)', 1, true), "ModUnloadLua is no longer sent")
 assert(mod_source:find('Msg("ModsReloaded", has_data)', 1, true), "ModsReloaded is no longer sent")
 assert(mod_source:find('rawset(env, "WriteModPersistentStorageTable"', 1, true), "persistent storage writer is gone")
 assert(mod_source:find('rawset(env, "CurrentModStorageTable"', 1, true), "persistent storage table is gone")
 local blacklist = mod_source:sub(mod_source:find("ModEnvBlacklist = {", 1, true), mod_source:find("\n}\n", mod_source:find("ModEnvBlacklist = {", 1, true), true))
 for _, name in ipairs({ "g_ModManager", "ModManagerPlayset", "ModManagerMainContent", "GetLocalAndProvider",
-	"XTextButton", "GetDialogMode", "ObjModified", "CreateRealTimeThread" }) do
+	"XTextButton", "GetDialogMode", "GetDialog", "ObjModified", "CreateRealTimeThread", "WaitDialog", "Untranslated" }) do
 	assert(not blacklist:find("\n\t" .. name .. " = true", 1, true), name .. " is hidden from mods")
 end
 assert(blacklist:find("\n\tAccountStorage = true", 1, true), "expected AccountStorage to stay hidden from mods")
@@ -140,6 +157,10 @@ local function new_page(mode)
 	for index = 1, #count_row do count_row[index].parent = count_row end
 	return { mode = mode, { Id = "idAboveList", count_row } }, count_row
 end
+function GetDialog(window)
+	while window and not window.mode do window = window.parent end
+	return window
+end
 function GetDialogMode(window)
 	while window and not window.mode do window = window.parent end
 	return window and window.mode
@@ -193,6 +214,7 @@ assert(DAM_ModControl.ValidateRuntime(), "current runtime API validation failed"
 local page, count_row = new_page("playset")
 ModManagerMainContent.Open(page)
 assert(count_row[3] and count_row[3].Id == DAM_Config.BUTTON_ID, "button is not after the current count")
+assert(count_row[4] and count_row[4].Id == DAM_Config.DELETE_BUTTON_ID, "Delete all mods is not right of Disable all mods")
 
 local function enabled()
 	local result = {}
@@ -217,7 +239,7 @@ assert(next(CurrentModStorageTable) == nil, "self-disable left a pending snapsho
 OnMsg.ModUnloadLua("DisableAllMods")
 assert(ModManagerMainContent.Open == vanilla_open, "unload left the page wrapper")
 assert(ModManagerPlayset.AsyncDisableMod == vanilla_disable, "unload left the playset wrapper")
-assert(#count_row == 2, "unload left the button on the page")
+assert(#count_row == 2, "unload left the buttons on the page")
 assert(log_count == 0, "publication defaults emitted debug output")
 
 print("dam_game_reference_test: PASS (engine services stubbed; no in-game verification)")

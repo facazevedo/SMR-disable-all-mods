@@ -1,8 +1,8 @@
 # Disable All Mods
 
-Surviving Mars Relaunched interface mod that adds a text button immediately to
-the right of the `N mods subscribed` count on the **Installed Mods** page of the
-Mod Manager.
+Surviving Mars Relaunched interface mod that adds two text buttons immediately
+to the right of the `N mods subscribed` count on the **Installed Mods** page of
+the Mod Manager.
 
 - **Disable all mods** remembers every enabled mod in the playset (each by its
   source: local, Steam or Paradox), disables all of them except
@@ -10,6 +10,15 @@ Mod Manager.
 - **Reenable previous mods** disables whatever was enabled since, re-enables
   every remembered mod that is still subscribed, keeps this mod enabled, clears
   the snapshot, and changes the caption back.
+- **Delete all mods**, to the right, shows a **Warning** with **OK** and
+  **Cancel**: all mods will be deleted except `Disable All Mods`, local mods
+  are permanently deleted from the local Mods folder, and Steam and Paradox
+  mods are unsubscribed. OK does for every other mod what its trash button
+  does (`ModManagerButtonSubscribeBase`): the mod is disabled, a Steam or
+  Paradox mod is unsubscribed (`ModManager:UnsubscribeMod`), and the game's
+  uninstall queue (`ModManager:QueueUninstall`) removes its files. Developer
+  mods, which the trash button cannot delete either, stay. Mods that are
+  deleted leave a pending **Reenable previous mods** snapshot.
 - Changes are made in the game's playset, exactly like the Enable toggles. When
   the Mod Manager closes, the game applies them: it syncs the change to the
   Paradox account, saves, and reloads mods. The load order is the playset's own.
@@ -82,3 +91,7 @@ assets under `Images/`. Publish or deploy the contents of `Mod/`.
 9. Press **Disable all mods**, turn **Disable All Mods** off with its toggle,
    close the Mod Manager, and confirm the remembered mods return while the
    button is gone.
+10. Only with throwaway mods: press **Delete all mods**, confirm the warning
+    names the count and the local Mods folder, press **Cancel** and confirm
+    nothing changed, then press it again, press **OK**, and confirm every
+    other mod leaves Installed Mods and its local folder is removed.

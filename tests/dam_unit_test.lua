@@ -30,6 +30,8 @@ local function new_mod_data(id, provider, provider_id)
 	local data = { id = id, provider = provider, provider_id = provider_id }
 	function data:GetProvider() return self.provider end
 	function data:GetProviderId() return self.provider_id end
+	function data:GetSource() return self.source or (self.provider == "local" and "appdata" or self.provider) end
+	function data:IsInstalled() return self.installed ~= false end
 	return data
 end
 
@@ -117,6 +119,53 @@ g_ModManager = {}
 function g_ModManager:GetModData(provider, provider_id)
 	return mod_data[provider .. "|" .. provider_id]
 end
+-- Like the game: unsubscribing removes the playset entry; an uninstall needs
+-- the mod disabled in the active playset.
+local uninstall_queue = {}
+function g_ModManager:UnsubscribeMod(data)
+	local list = self.active_playset.subscribed_mods
+	for index = #list, 1, -1 do
+		if list[index].provider == data:GetProvider() and list[index].provider_id == data:GetProviderId() then
+			table.remove(list, index)
+			return true
+		end
+	end
+end
+function g_ModManager:QueueUninstall(data)
+	assert(data:IsInstalled(), "uninstall queued for a mod that is not installed")
+	local entry = self.active_playset:FindModEntry(data)
+	assert(not (entry and entry.is_enabled), "uninstall queued for an enabled mod")
+	uninstall_queue[#uninstall_queue + 1] = data
+end
+function g_ModManager:IsUninstallQueued(data)
+	for _, queued in ipairs(uninstall_queue) do
+		if queued == data then
+			return true
+		end
+	end
+	return false
+end
+
+-- Threads run at once; WaitDialog answers with the scripted response.
+function CreateRealTimeThread(callback, ...)
+	callback(...)
+end
+local prompts = {}
+local prompt_response = "cancel"
+local prompt_check
+local prompt_check_error
+function WaitDialog(name, parent, context)
+	prompts[#prompts + 1] = { name = name, parent = parent, context = context }
+	if prompt_check then
+		local ok, err = pcall(prompt_check)
+		if not ok then
+			prompt_check_error = err
+		end
+	end
+	return prompt_response
+end
+function Untranslated(text) return text end
+function GetDialog(window) return "mod-manager-dialog" end
 reset_playset()
 
 local function enabled_ids()
@@ -217,8 +266,13 @@ assert(count_row[3].Background[4] == 0 and count_row[3].RolloverBackground[4] ==
 assert(count_row[3].Margins[1] == 30, "button spacing changed")
 assert(count_row[3].TextColor[1] ~= count_row[3].RolloverTextColor[1], "button has no hover text color")
 assert(count_row[3]:GetText() == DAM_Config.BUTTON_DISABLE_TEXT, "initial caption is wrong")
+local delete_button = count_row[4]
+assert(delete_button and delete_button.Id == DAM_Config.DELETE_BUTTON_ID, "delete button is not right of the toggle")
+assert(delete_button:GetText() == DAM_Config.DELETE_BUTTON_TEXT, "delete button caption is wrong")
+assert(delete_button.TextStyle == count_row[3].TextStyle and delete_button.Margins[1] == 30,
+	"delete button does not match the toggle's style")
 ModManagerMainContent.Open(page)
-assert(#count_row == 3, "reopening the page duplicated the button")
+assert(#count_row == 4, "reopening the page duplicated the buttons")
 local browse_page, browse_row = new_page("browse")
 ModManagerMainContent.Open(browse_page)
 assert(#browse_row == 2, "button was added to the Browse page")
@@ -301,6 +355,109 @@ assert(DAM_ModControl.Toggle() == true, "disable before other-mod check did not 
 playset:SetEntryEnabled(playset.subscribed_mods[1], true)
 assert(playset:AsyncDisableMod(mod_data["local|AppData/Mods/alpha/"]) == true, "disabling another mod failed")
 assert(DAM_State.HasPreviousMods() == true, "disabling another mod consumed the snapshot")
+
+-- Delete all mods --------------------------------------------------------------
+
+local function delete_playset()
+	mod_data = {}
+	local list = {
+		entry("Alpha", "local", "AppData/Mods/alpha/", true),
+		entry("DisableAllMods", "local", "AppData/Mods/disable-all-mods/", true),
+		entry("Beta", "paradox", "1001", true),
+		entry("Gamma", "steam", "2002", false),
+		entry("DisableAllMods", "paradox", "153351", false),
+		entry("Dev", "local", "Mods/dev/", true),
+		entry("Remote", "paradox", "3003", false),
+	}
+	mod_data["local|Mods/dev/"].source = "developer"
+	mod_data["paradox|3003"].installed = false
+	-- A Paradox mod on disk: its local data is linked to the provider data.
+	local beta_local = new_mod_data("Beta", "local", "PdxMods/beta/")
+	beta_local.linked_provider_data = mod_data["paradox|1001"]
+	mod_data["paradox|1001"].linked_provider_data = beta_local
+	playset = setmetatable({ subscribed_mods = list }, ModManagerPlayset)
+	g_ModManager.active_playset = playset
+	g_ModManager.context = { edited_playset = playset }
+	uninstall_queue = {}
+	prompts = {}
+end
+local function subscribed_ids()
+	return ids_of(playset.subscribed_mods)
+end
+
+-- Cancelling the prompt changes nothing.
+delete_playset()
+CurrentModStorageTable = {}
+prompt_response = "cancel"
+assert(delete_button:Press() == nil, "delete button press failed")
+assert(#prompts == 1 and prompts[1].name == "ModManagerPromptQuestion", "delete did not ask for confirmation")
+assert(prompts[1].parent == "mod-manager-dialog", "the prompt is not owned by the Mod Manager dialog")
+local prompt = prompts[1].context
+assert(prompt.title == "Warning" and prompt.ok_text == "OK" and prompt.cancel_text == "Cancel",
+	"the warning does not offer OK and Cancel")
+assert(prompt.text:find("^All mods will be deleted %(except Disable All Mods%): 4 mods%.") and prompt.text:find("cannot be undone"),
+	"the prompt does not count the mods or warn: " .. prompt.text)
+assert(prompt.ok_color and prompt.ok_color[1] == 242, "the prompt does not use the game's red Delete button")
+assert(#uninstall_queue == 0 and subscribed_ids() == "Alpha,DisableAllMods,Beta,Gamma,DisableAllMods,Dev,Remote",
+	"cancelling still removed mods")
+assert(DAM_ModControl.IsBusy() == false, "cancelling left the operation busy")
+
+-- While the prompt is open both buttons are disabled.
+prompt_check = function()
+	assert(DAM_ModControl.IsBusy() == true, "the prompt does not mark the operation busy")
+	assert(delete_button.enabled == false and button.enabled == false, "buttons stay enabled during the prompt")
+	assert(DAM_ModControl.Toggle() == false, "the toggle ran while the delete prompt was open")
+end
+DAM_ModControl.DeleteAll("mod-manager-dialog")
+prompt_check = nil
+assert(prompt_check_error == nil, tostring(prompt_check_error))
+assert(DAM_State.HasPreviousMods() == false, "the toggle changed mods while the delete warning was open")
+assert(delete_button.enabled == true and button.enabled == true, "buttons stayed disabled after the prompt")
+
+-- Confirming removes every mod except this one, as the game's own button does.
+delete_playset()
+playset.subscribed_mods[1].is_enabled = true
+assert(DAM_ModControl.Toggle() == true, "disable before delete did not complete")
+assert(ids_of(DAM_State.GetPreviousMods()) == "Alpha,Beta,Dev", "snapshot before delete is wrong: " .. ids_of(DAM_State.GetPreviousMods()))
+prompt_response = "ok"
+delete_button:Press()
+assert(subscribed_ids() == "Alpha,DisableAllMods,DisableAllMods,Dev",
+	"provider mods were not unsubscribed, or this mod was: " .. subscribed_ids())
+local queued = {}
+for _, data in ipairs(uninstall_queue) do
+	queued[#queued + 1] = data.provider .. ":" .. data.id
+end
+assert(table.concat(queued, ",") == "local:Alpha,paradox:Beta,steam:Gamma",
+	"wrong uninstall queue: " .. table.concat(queued, ","))
+assert(enabled_ids() == "DisableAllMods", "this mod was disabled or a deleted mod stayed enabled: " .. enabled_ids())
+assert(playset.subscribed_mods[4].is_enabled == false, "the developer mod stays but is disabled by the earlier snapshot")
+local remaining = DAM_State.GetPreviousMods()
+assert(ids_of(remaining) == "Dev", "the snapshot still lists deleted mods: " .. ids_of(remaining))
+assert(button:GetText() == DAM_Config.BUTTON_RESTORE_TEXT, "the kept developer mod can no longer be restored")
+assert(DAM_ModControl.IsBusy() == false and delete_button.enabled == true, "delete left the operation busy")
+
+-- Deleting every remembered mod clears the snapshot.
+delete_playset()
+mod_data["local|Mods/dev/"].source = "appdata"
+assert(DAM_ModControl.Toggle() == true, "disable before full delete did not complete")
+DAM_ModControl.DeleteAll("mod-manager-dialog")
+assert(DAM_State.HasPreviousMods() == false, "deleting every remembered mod left a snapshot")
+assert(button:GetText() == DAM_Config.BUTTON_DISABLE_TEXT, "the toggle still offers to reenable deleted mods")
+
+-- Pressed again before the game has finished deleting, mods already queued
+-- are not counted again, so with nothing else installed the prompt only informs.
+local queued_before = #uninstall_queue
+prompts = {}
+DAM_ModControl.DeleteAll("mod-manager-dialog")
+assert(#prompts == 1 and prompts[1].context.text == DAM_Config.DELETE_NOTHING_TEXT, "no-op delete did not inform")
+assert(prompts[1].context.cancel_text == nil, "the information prompt offers a choice")
+assert(#uninstall_queue == queued_before, "a no-op delete queued an uninstall")
+prompt_response = "cancel"
+
+-- A pending snapshot for the unload checks below.
+delete_playset()
+assert(DAM_ModControl.Toggle() == true, "disable before unload did not complete")
+assert(DAM_State.HasPreviousMods() == true, "disable before unload left no snapshot")
 
 -- Restore lifecycle and unload.
 assert(DAM_Lifecycle.RestoreVanillaBehavior() == true, "restore lifecycle failed")

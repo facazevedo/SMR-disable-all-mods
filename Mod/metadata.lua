@@ -1,13 +1,13 @@
 return PlaceObj('ModDef', {
 	'title', "Disable All Mods",
-	'description', "<style ModManagerHeading1>Disable All Mods</style>\nDisable all mods while <style ModManagerDetailsBold>remembering</style> which ones were active.\n\nThis is useful when you have many active mods and need to isolate a specific one for testing or debugging.\n\n• <style ModManagerDetailsBold>To disable them</style>: Mod Manager → Installed Mods → Disable all mods\n• <style ModManagerDetailsBold>To restore the previously enabled mods</style>: Mod Manager → Installed Mods → Reenable previous mods\n\nChanges apply when you close the Mod Manager.\n\nNote: This mod will be merged into an upcoming utility pack.\n\n• [IMPORTANT] Quit and restart the game after enabling this mod to clear cached data.\n• Tested on Surviving Mars Relaunched 1.2 on Windows 11.\n• <style ModManagerDetailsBold>Please complain!</style> I can't fix what I don't know is broken: <h OpenUrl https://smr-mods-feedback.fredware.app>Anonymous feedback</h> or <h OpenUrl https://github.com/facazevedo/surviving-mars-relaunched-mods/issues>GitHub issues</h>.",
+	'description', "<style ModManagerHeading1>Disable All Mods</style>\nDisable all mods while <style ModManagerDetailsBold>remembering</style> which ones were active.\n\nThis is useful when you have many active mods and need to isolate a specific one for testing or debugging.\n\n• <style ModManagerDetailsBold>To disable them</style>: Mod Manager → Installed Mods → Disable all mods\n• <style ModManagerDetailsBold>To restore the previously enabled mods</style>: Mod Manager → Installed Mods → Reenable previous mods\n• <style ModManagerDetailsBold>To delete every other mod</style>: Mod Manager → Installed Mods → Delete all mods. After you confirm the warning, all mods except Disable All Mods are deleted, as with each mod's trash button: local mods are permanently deleted from your local Mods folder and Steam and Paradox mods are unsubscribed.\n\nChanges apply when you close the Mod Manager.\n\nNote: This mod will be merged into an upcoming utility pack.\n\n• [IMPORTANT] Quit and restart the game after enabling this mod to clear cached data.\n• Tested on Surviving Mars Relaunched 1.2 on Windows 11.\n• <style ModManagerDetailsBold>Please complain!</style> I can't fix what I don't know is broken: <h OpenUrl https://smr-mods-feedback.fredware.app>Anonymous feedback</h> or <h OpenUrl https://github.com/facazevedo/surviving-mars-relaunched-mods/issues>GitHub issues</h>.",
 	'short_description', "Disable and reenable every other active mod.",
 	'tags', set( "TagInterface" ),
 	'image', "Mod/DisableAllMods/Images/final_composed_preview.jpg",
-	'last_changes', "Compatible with the Surviving Mars Relaunched 1.2 mod manager: the button sits after the Installed Mods count and switches mods through the game's playset, so Paradox sync, saving and reloading happen when the Mod Manager closes.",
+	'last_changes', "New Delete all mods button, to the right of Disable all mods. After a warning with OK and Cancel, it deletes all mods except Disable All Mods, as each mod's trash button does: local mods are permanently deleted from your local Mods folder and Steam and Paradox mods are unsubscribed.",
 	'id', "DisableAllMods",
 	'author', "fredware",
-	'version', 16,
+	'version', 17,
 	'lua_revision', 350453,
 	'saved_with_revision', 411514,
 	'code', {
