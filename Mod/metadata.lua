@@ -3,10 +3,10 @@ return PlaceObj('ModDef', {
 	'description', "Disable and reenable every other active mod.",
 	'short_description', "Disable and reenable every other active mod.",
 	'image', "Mod/DisableAllMods/Images/final_composed_preview.jpg",
-	'last_changes', "Compatibility refresh for Surviving Mars Relaunched 1.1.1.406343; preserves disable, restore, and unload behavior.",
+	'last_changes', "Compatible with the Surviving Mars Relaunched 1.2 mod manager: the button sits after the Installed Mods count and switches mods through the game's playset, so Paradox sync, saving and reloading happen when the Mod Manager closes.",
 	'id', "DisableAllMods",
 	'author', "fredware",
-	'version', 14,
+	'version', 15,
 	'lua_revision', 350453,
 	'saved_with_revision', 405907,
 	'code', {

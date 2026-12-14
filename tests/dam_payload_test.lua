@@ -31,7 +31,7 @@ local items = load_payload_file("items.lua")
 assert(metadata.class == "ModDef", "metadata.lua did not return a ModDef")
 assert(metadata.id == "DisableAllMods", "metadata.lua has the wrong mod id")
 assert(metadata.author == "fredware", "metadata.lua has the wrong author")
-assert(metadata.version == 14, "metadata.lua has the wrong canonical version")
+assert(metadata.version == 15, "metadata.lua has the wrong canonical version")
 assert(metadata.saved_with_revision == 405907, "metadata.lua has the wrong editor save revision")
 assert(
 	metadata.image == "Mod/DisableAllMods/Images/final_composed_preview.jpg",

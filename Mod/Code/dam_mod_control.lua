@@ -1,32 +1,38 @@
 -- dam_mod_control.lua
--- Captures, disables, and restores the ordered active-mod set using the
--- Installed Mods UI's own ModUI_Entry:SetEnabledAndSync engine path.
--- AccountStorage is intentionally unavailable to mod sandboxes, so enabled
--- state is read through ModUI_Entry and changed through its vanilla method.
+-- Captures, disables, and restores the enabled entries of the game's mod
+-- playset (Surviving Mars Relaunched 1.2 mod manager).
+--
+-- The Mod Manager dialog edits g_ModManager.active_playset in place
+-- (ModManagerContext.edited_playset). Entries change through the playset's own
+-- SetEntryEnabled, which stamps the change time for synced providers such as
+-- Paradox. When the dialog closes, the game's ModManager:AsyncApplyPlayset
+-- pushes the change to synced providers, saves the account, and reloads mods.
+-- AccountStorage and SaveAccountStorage are unavailable to mod sandboxes and
+-- are not used.
 
 DAM_ModControl = {}
 
-local operation_thread = false
-
-local function contains(list, value)
-	for index = 1, #list do
-		if list[index] == value then
-			return true
-		end
-	end
-	return false
-end
+local operation_running = false
 
 local function validate_runtime()
 	local missing = {}
-	if type(Mods) ~= "table" then
-		missing[#missing + 1] = "Mods"
+	local manager = g_ModManager
+	if type(manager) ~= "table" then
+		missing[#missing + 1] = "g_ModManager"
+	elseif type(manager.active_playset) ~= "table" then
+		missing[#missing + 1] = "g_ModManager.active_playset"
 	end
-	if type(ModUI_Entry) ~= "table" or type(ModUI_Entry.FromModDef) ~= "function" then
-		missing[#missing + 1] = "ModUI_Entry:FromModDef"
+	if type(ModManagerPlayset) ~= "table" then
+		missing[#missing + 1] = "ModManagerPlayset"
+	else
+		for _, method in ipairs({ "SetEntryEnabled", "FindModEntry", "FindEnabledEntry" }) do
+			if type(ModManagerPlayset[method]) ~= "function" then
+				missing[#missing + 1] = "ModManagerPlayset:" .. method
+			end
+		end
 	end
-	if type(CreateRealTimeThread) ~= "function" then
-		missing[#missing + 1] = "CreateRealTimeThread"
+	if type(GetLocalAndProvider) ~= "function" then
+		missing[#missing + 1] = "GetLocalAndProvider"
 	end
 
 	local available = #missing == 0
@@ -42,292 +48,242 @@ local function validate_runtime()
 	return available
 end
 
-local function get_mod_entry(mod_id)
-	local mod_def = Mods[mod_id]
-	if mod_def == nil then
-		return nil
-	end
-	return ModUI_Entry:FromModDef(mod_def)
+-- The playset the Mod Manager edits; outside the dialog, the active playset.
+local function edited_playset()
+	local manager = g_ModManager
+	local context = manager.context
+	return context and context.edited_playset or manager.active_playset
 end
 
-local function get_enabled_mod_order()
+local function notify_entry(entry)
+	local mod_data = g_ModManager:GetModData(entry.provider, entry.provider_id)
+	if mod_data then
+		ObjModified(mod_data)
+		if mod_data.linked_provider_data then
+			ObjModified(mod_data.linked_provider_data)
+		end
+	end
+end
+
+local function is_self(entry)
+	return entry.id == DAM_Config.MOD_ID
+end
+
+local function set_entry_enabled(playset, entry, enabled)
+	if (entry.is_enabled or false) == enabled then
+		return true
+	end
+	playset:SetEntryEnabled(entry, enabled)
+	notify_entry(entry)
+	return (entry.is_enabled or false) == enabled
+end
+
+local function enabled_entries(playset)
 	local result = {}
-	local seen = {}
-
-	local function append_if_enabled(value)
-		local mod_id = type(value) == "table" and value.id or value
-		if type(mod_id) ~= "string" or seen[mod_id] == true then
-			return
-		end
-
-		local entry = get_mod_entry(mod_id)
-		if entry and entry.Enabled == true then
-			seen[mod_id] = true
-			result[#result + 1] = mod_id
+	for _, entry in ipairs(playset.subscribed_mods) do
+		if entry.is_enabled then
+			result[#result + 1] = entry
 		end
 	end
-
-	-- g_InitialMods is the vanilla Installed Mods dialog's ordered snapshot.
-	if type(g_InitialMods) == "table" then
-		for index = 1, #g_InitialMods do
-			append_if_enabled(g_InitialMods[index])
-		end
-	end
-
-	-- ModsLoaded preserves the active load order if the dialog snapshot is absent.
-	if type(ModsLoaded) == "table" then
-		for index = 1, #ModsLoaded do
-			append_if_enabled(ModsLoaded[index])
-		end
-	end
-
-	-- Include mods enabled after the dialog opened. Sorting makes the fallback
-	-- deterministic; existing active mods retain their vanilla order above.
-	local remaining_ids = {}
-	for mod_id in pairs(Mods) do
-		if type(mod_id) == "string" and seen[mod_id] ~= true then
-			remaining_ids[#remaining_ids + 1] = mod_id
-		end
-	end
-	table.sort(remaining_ids)
-	for index = 1, #remaining_ids do
-		append_if_enabled(remaining_ids[index])
-	end
-
 	return result
 end
 
-local function set_mod_enabled(mod_id, enabled)
-	local entry = get_mod_entry(mod_id)
-	if entry == nil then
-		DAM_Debug.Warn("Control", "Skipped unavailable mod", {
-			enabled = enabled,
-			mod_id = mod_id,
-		}, "DEBUG_CONTROL")
-		return false
-	end
-
-	if type(entry.SetEnabledAndSync) ~= "function" then
-		DAM_Debug.Error("Control", "Installed Mods entry cannot synchronize state", {
-			enabled = enabled,
-			mod_id = mod_id,
-		}, "DEBUG_CONTROL")
-		return false
-	end
-
-	entry:SetEnabledAndSync(enabled, true)
-	if type(entry.ObjModified) == "function" then
-		entry:ObjModified()
-	end
-	if entry.Enabled ~= enabled then
-		DAM_Debug.Error("Control", "Installed Mods entry rejected requested state", {
-			actual = entry.Enabled,
-			expected = enabled,
-			mod_id = mod_id,
-		}, "DEBUG_CONTROL")
-		return false
-	end
-	return true
-end
-
-local function refresh_installed_mods(host)
-	local context = g_ParadoxModsContextObj
-	if context and type(context.GetInstalledMods) == "function" then
-		context:GetInstalledMods()
-		ObjModified(context)
-	end
-	if DAM_UI and type(DAM_UI.RefreshButton) == "function" then
-		DAM_UI.RefreshButton(host)
+local function refresh_ui()
+	if DAM_UI and type(DAM_UI.RefreshButtons) == "function" then
+		DAM_UI.RefreshButtons()
 	end
 end
 
-local function disable_all_other_mods(host)
-	local previous_load_order = get_enabled_mod_order()
-	if contains(previous_load_order, DAM_Config.MOD_ID) ~= true then
-		previous_load_order[#previous_load_order + 1] = DAM_Config.MOD_ID
+local function disable_all_other_mods()
+	local playset = edited_playset()
+	local remembered = {}
+	for _, entry in ipairs(enabled_entries(playset)) do
+		if not is_self(entry) then
+			remembered[#remembered + 1] = entry
+		end
 	end
 
-	local captured, capture_err = DAM_State.CapturePreviousLoadOrder(previous_load_order)
+	local captured, capture_err = DAM_State.CapturePreviousMods(remembered)
 	if captured ~= true then
 		return false, capture_err
 	end
 
 	local disabled_count = 0
-	for index = 1, #previous_load_order do
-		local mod_id = previous_load_order[index]
-		if mod_id ~= DAM_Config.MOD_ID and set_mod_enabled(mod_id, false) == true then
+	for _, entry in ipairs(remembered) do
+		if set_entry_enabled(playset, entry, false) == true then
 			disabled_count = disabled_count + 1
 		end
 	end
 
-	set_mod_enabled(DAM_Config.MOD_ID, true)
-	refresh_installed_mods(host)
-
-	DAM_Debug.Info("Control", "Disabled active mods and preserved this mod", {
+	DAM_Debug.Info("Control", "Disabled enabled mods and preserved this mod", {
 		disabled_count = disabled_count,
-		remembered_count = #previous_load_order,
+		remembered_count = #remembered,
 		self_mod_id = DAM_Config.MOD_ID,
 	}, "DEBUG_CONTROL")
 	return true
 end
 
-local function build_available_restore_order(previous_load_order, keep_self_enabled)
-	local restore_order = {}
-	local seen = {}
-	local missing_count = 0
-
-	for index = 1, #previous_load_order do
-		local mod_id = previous_load_order[index]
-		if seen[mod_id] ~= true then
-			seen[mod_id] = true
-			if mod_id == DAM_Config.MOD_ID and keep_self_enabled ~= true then
-				-- Vanilla will disable this mod after teardown completes.
-			elseif Mods[mod_id] ~= nil then
-				restore_order[#restore_order + 1] = mod_id
-			else
-				missing_count = missing_count + 1
-				DAM_Debug.Warn("Control", "Remembered mod is no longer installed", {
-					mod_id = mod_id,
-				}, "DEBUG_CONTROL")
+-- A legacy snapshot names mod ids only: pick the subscribed entry the game
+-- can load for that id, else the first subscribed entry with that id.
+local function find_entry_for_id(playset, mod_id)
+	local fallback
+	for _, entry in ipairs(playset.subscribed_mods) do
+		if entry.id == mod_id then
+			local mod_data = g_ModManager:GetModData(entry.provider, entry.provider_id)
+			if mod_data and GetLocalAndProvider(mod_data) then
+				return entry
 			end
+			fallback = fallback or entry
+		end
+	end
+	return fallback
+end
+
+local function resolve_restore_targets(playset)
+	local remembered, legacy_ids = DAM_State.GetPreviousMods()
+	local targets = {}
+	local missing_count = 0
+	for _, remembered_entry in ipairs(remembered) do
+		local entry = playset:FindModEntry(remembered_entry)
+		if entry then
+			targets[#targets + 1] = entry
+		else
+			missing_count = missing_count + 1
+			DAM_Debug.Warn("Control", "Remembered mod is no longer subscribed", {
+				mod_id = remembered_entry.id,
+				provider = remembered_entry.provider,
+				title = remembered_entry.title,
+			}, "DEBUG_CONTROL")
+		end
+	end
+	for _, mod_id in ipairs(legacy_ids) do
+		local entry = mod_id ~= DAM_Config.MOD_ID and find_entry_for_id(playset, mod_id)
+		if entry then
+			targets[#targets + 1] = entry
+		elseif mod_id ~= DAM_Config.MOD_ID then
+			missing_count = missing_count + 1
+			DAM_Debug.Warn("Control", "Remembered legacy mod id is no longer subscribed", {
+				mod_id = mod_id,
+			}, "DEBUG_CONTROL")
+		end
+	end
+	return targets, missing_count
+end
+
+-- Enables the remembered entries in place of the current selection. This mod's
+-- own entry is left as it is: kept enabled from the button, and disabled by the
+-- game when the player turned this mod off (see dam_disable_guard.lua).
+local function restore_previous_mods_impl(playset)
+	local targets, missing_count = resolve_restore_targets(playset)
+
+	local failed_count = 0
+	for _, entry in ipairs(enabled_entries(playset)) do
+		if not is_self(entry) and set_entry_enabled(playset, entry, false) ~= true then
+			failed_count = failed_count + 1
 		end
 	end
 
-	if keep_self_enabled == true and seen[DAM_Config.MOD_ID] ~= true then
-		restore_order[#restore_order + 1] = DAM_Config.MOD_ID
-	end
-	return restore_order, missing_count
-end
-
-local function restore_previous_mods_impl(host, keep_self_enabled)
-	local previous_load_order = DAM_State.GetPreviousLoadOrder()
-	if #previous_load_order == 0 then
-		return false, "no previous active mod load order is available"
-	end
-
-	local restore_order, missing_count = build_available_restore_order(
-		previous_load_order,
-		keep_self_enabled
-	)
-	local failed_count = 0
-	local current_load_order = get_enabled_mod_order()
-	for index = 1, #current_load_order do
-		local mod_id = current_load_order[index]
-		if mod_id ~= DAM_Config.MOD_ID or keep_self_enabled == true then
-			if set_mod_enabled(mod_id, false) ~= true then
+	local restored_count = 0
+	local conflict_count = 0
+	for _, entry in ipairs(targets) do
+		if not is_self(entry) then
+			-- Never enable two sources of the same mod id at once.
+			local conflict = entry.id and not entry.is_enabled and playset:FindEnabledEntry(entry.id)
+			if conflict then
+				conflict_count = conflict_count + 1
+				DAM_Debug.Warn("Control", "Skipped a second source of an enabled mod", {
+					mod_id = entry.id,
+					provider = entry.provider,
+				}, "DEBUG_CONTROL")
+			elseif set_entry_enabled(playset, entry, true) == true then
+				restored_count = restored_count + 1
+			else
 				failed_count = failed_count + 1
 			end
 		end
 	end
 
-	local restored_count = 0
-	for index = 1, #restore_order do
-		local mod_id = restore_order[index]
-		if set_mod_enabled(mod_id, true) == true then
-			if mod_id ~= DAM_Config.MOD_ID then
-				restored_count = restored_count + 1
-			end
-		else
-			failed_count = failed_count + 1
-		end
-	end
-
 	if failed_count > 0 then
-		if keep_self_enabled == true then
-			set_mod_enabled(DAM_Config.MOD_ID, true)
-		end
-		refresh_installed_mods(host)
 		return false, string.format("%d mod state changes failed", failed_count)
 	end
 
-	local cleared, clear_err = DAM_State.ClearPreviousLoadOrder()
+	local cleared, clear_err = DAM_State.ClearPreviousMods()
 	if cleared ~= true then
-		refresh_installed_mods(host)
 		return false, clear_err
 	end
 
-	refresh_installed_mods(host)
-	DAM_Debug.Info("Control", "Restored previous active mod load order", {
+	DAM_Debug.Info("Control", "Restored previously enabled mods", {
+		conflict_count = conflict_count,
 		missing_count = missing_count,
 		restored_count = restored_count,
-		target_count = #restore_order,
+		target_count = #targets,
 	}, "DEBUG_CONTROL")
 	return true
 end
 
-local function restore_previous_mods(host, keep_self_enabled)
-	if keep_self_enabled == true then
-		return DAM_DisableGuard.RunWithSelfDisableSuppressed(function()
-			return restore_previous_mods_impl(host, keep_self_enabled)
-		end)
+local function run_operation(name, callback)
+	if operation_running == true then
+		DAM_Debug.Warn("Control", "Operation ignored because another is running", {
+			operation = name,
+		}, "DEBUG_CONTROL")
+		return false, "an operation is already running"
 	end
-	return restore_previous_mods_impl(host, keep_self_enabled)
+	operation_running = true
+	local ok, result, err = pcall(callback)
+	operation_running = false
+	refresh_ui()
+
+	if ok ~= true then
+		DAM_Debug.Error("Control", "Operation raised an engine error", {
+			error = result,
+			operation = name,
+		}, "DEBUG_CONTROL")
+		return false, result
+	end
+	if result ~= true then
+		DAM_Debug.Error("Control", "Operation did not complete", {
+			error = err,
+			operation = name,
+		}, "DEBUG_CONTROL")
+	end
+	return result, err
 end
 
 function DAM_ModControl.IsBusy()
-	return IsValidThread(operation_thread)
+	return operation_running == true
 end
 
-function DAM_ModControl.Toggle(host)
+function DAM_ModControl.Toggle()
 	if DAM_Config.ENABLE_MOD_CONTROL ~= true then
 		DAM_Debug.Warn("Control", "Toggle ignored because mod control is disabled", nil, "DEBUG_CONTROL")
-		return false
-	end
-	if DAM_ModControl.IsBusy() == true then
-		DAM_Debug.Warn("Control", "Toggle ignored because an operation is already running", nil, "DEBUG_CONTROL")
 		return false
 	end
 	if validate_runtime() ~= true then
 		return false
 	end
 
-	operation_thread = CreateRealTimeThread(function()
-		local restoring = DAM_State.HasPreviousLoadOrder() == true
-		local ok, result, err = pcall(function()
-			if restoring then
-				return restore_previous_mods(host, true)
-			end
-			return disable_all_other_mods(host)
+	if DAM_State.HasPreviousMods() == true then
+		return run_operation("restore", function()
+			return restore_previous_mods_impl(edited_playset())
 		end)
-
-		if ok ~= true then
-			DAM_Debug.Error("Control", "Toggle operation raised an engine error", {
-				error = result,
-				operation = restoring and "restore" or "disable",
-			}, "DEBUG_CONTROL")
-		elseif result ~= true then
-			DAM_Debug.Error("Control", "Toggle operation did not complete", {
-				error = err,
-				operation = restoring and "restore" or "disable",
-			}, "DEBUG_CONTROL")
-		end
-
-		if result ~= true then
-			set_mod_enabled(DAM_Config.MOD_ID, true)
-		end
-		operation_thread = false
-		refresh_installed_mods(host)
-	end)
-
-	refresh_installed_mods(host)
-	return true
+	end
+	return run_operation("disable", disable_all_other_mods)
 end
 
 function DAM_ModControl.ValidateRuntime()
 	return validate_runtime()
 end
 
-function DAM_ModControl.CancelOperation()
-	if IsValidThread(operation_thread) and type(DeleteThread) == "function" then
-		DeleteThread(operation_thread)
-	end
-	operation_thread = false
-	return true
-end
-
-function DAM_ModControl.RestoreForModDisable()
-	if DAM_State.HasPreviousLoadOrder() ~= true then
+-- Called by the disable guard just before the game disables this mod in the
+-- given playset: re-enable the remembered mods so they are not left disabled.
+function DAM_ModControl.RestoreForModDisable(playset)
+	if DAM_State.HasPreviousMods() ~= true then
 		return true
 	end
-	return restore_previous_mods(false, false)
+	if validate_runtime() ~= true then
+		return false
+	end
+	return run_operation("restore_for_self_disable", function()
+		return restore_previous_mods_impl(playset)
+	end)
 end

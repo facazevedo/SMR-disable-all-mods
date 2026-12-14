@@ -9,7 +9,7 @@ function DAM_Main.Initialize()
 		debug_logs = DAM_Config.DEBUG_LOGS,
 		debug_state = DAM_Config.DEBUG_STATE,
 		debug_ui = DAM_Config.DEBUG_UI,
-		restore_available = DAM_State.HasPreviousLoadOrder(),
+		restore_available = DAM_State.HasPreviousMods(),
 		version = CurrentModDef and CurrentModDef.version or "unknown",
 	}, "DEBUG_LOGS")
 

@@ -1,88 +1,114 @@
 -- dam_ui.lua
 -- Adds one namespaced button immediately after the Installed Mods count.
--- The mutation is idempotent and is explicitly removable on mod unload.
+--
+-- Surviving Mars Relaunched 1.2 builds the Mod Manager page in code
+-- (ModManagerMainContent, generated from an XDef), so there is no template to
+-- extend. ModManagerMainContent:Open is wrapped instead: before the page opens,
+-- the button is added next to the "N mods subscribed" label (idModsCount) of
+-- the Installed Mods ("playset") page. The wrapper is idempotent and removed
+-- on mod unload.
 
 DAM_UI = {}
 
-local injected_element = false
-local injected_parent = false
+local COUNT_LABEL_ID = "idModsCount"
+local PLAYSET_MODE = "playset"
+local MAX_SEARCH_DEPTH = 16
+
+local original_open = false
+local open_wrapper = false
 local live_buttons = setmetatable({}, { __mode = "k" })
 
 local HEADER_ACTION_TEXT_COLOR = RGBA(173, 173, 173, 255)
 local HEADER_ACTION_ROLLOVER_TEXT_COLOR = RGBA(246, 246, 246, 255)
+local TRANSPARENT = RGBA(0, 0, 0, 0)
 
-local function find_element(root, property_name, property_value)
-	if type(root) ~= "table" then
+local function find_window(root, id, depth)
+	if type(root) ~= "table" or depth > MAX_SEARCH_DEPTH then
 		return nil
 	end
 	for index = 1, #root do
 		local child = root[index]
 		if type(child) == "table" then
-			if rawget(child, property_name) == property_value then
-				return child, root, index
+			if child.Id == id then
+				return child
 			end
-			local found, parent, child_index = find_element(child, property_name, property_value)
+			local found = find_window(child, id, depth + 1)
 			if found then
-				return found, parent, child_index
+				return found
 			end
 		end
 	end
 	return nil
 end
 
-local function apply_header_action_text_colors(button)
-	button:SetTextColor(HEADER_ACTION_TEXT_COLOR)
-	button:SetRolloverTextColor(HEADER_ACTION_ROLLOVER_TEXT_COLOR)
+local function is_live(button)
+	return type(button) == "table" and button.window_state ~= "destroying" and button.window_state ~= "destroyed"
 end
 
 function DAM_UI.UpdateButton(button)
-	if button == nil or button.window_state == "destroying" then
+	if not is_live(button) then
 		return
 	end
-	live_buttons[button] = true
 	button:SetText(DAM_State.GetButtonText())
 	button:SetEnabled(DAM_ModControl.IsBusy() ~= true)
-	apply_header_action_text_colors(button)
 end
 
-function DAM_UI.RefreshButton(host)
-	if type(host) ~= "table"
-		or host.window_state == "destroying"
-		or type(host.ResolveId) ~= "function"
-	then
-		return
-	end
-	local button = host:ResolveId(DAM_Config.BUTTON_ID)
-	if button then
-		DAM_UI.UpdateButton(button)
+function DAM_UI.RefreshButtons()
+	for button in pairs(live_buttons) do
+		if is_live(button) then
+			DAM_UI.UpdateButton(button)
+		else
+			live_buttons[button] = nil
+		end
 	end
 end
 
-local function create_button_element()
-	return PlaceObj("XTemplateWindow", {
-		"__class", "XTextButton",
-		"Id", DAM_Config.BUTTON_ID,
-		"Margins", box(30, 0, 0, 0),
-		"Padding", box(0, 0, 0, 0),
-		"VAlign", "center",
-		"FoldWhenHidden", true,
-		"Background", RGBA(0, 0, 0, 0),
-		"RolloverBackground", RGBA(0, 0, 0, 0),
-		"PressedBackground", RGBA(0, 0, 0, 0),
-		"FocusedBackground", RGBA(0, 0, 0, 0),
-		"TextStyle", "ModsUIText",
-		"TextColor", HEADER_ACTION_TEXT_COLOR,
-		"RolloverTextColor", HEADER_ACTION_ROLLOVER_TEXT_COLOR,
-		"Translate", false,
-		"Text", DAM_State.GetButtonText(),
-		"OnContextUpdate", function(self, context, ...)
-			XTextButton.OnContextUpdate(self, context, ...)
-			DAM_UI.UpdateButton(self)
+local function attach_button(content)
+	if GetDialogMode(content) ~= PLAYSET_MODE then
+		return false
+	end
+	local label = find_window(content, COUNT_LABEL_ID, 1)
+	local parent = label and label.parent
+	if parent == nil then
+		DAM_Debug.Error("UI", "Installed Mods count label was not found", {
+			anchor_id = COUNT_LABEL_ID,
+		}, "DEBUG_UI")
+		return false
+	end
+	if find_window(parent, DAM_Config.BUTTON_ID, 1) then
+		return true
+	end
+
+	-- The count row is a horizontal list holding the filter and mod counts;
+	-- a new child is laid out directly after the mod count.
+	local button = XTextButton:new({
+		Id = DAM_Config.BUTTON_ID,
+		Margins = box(30, 0, 0, 0),
+		Padding = box(0, 0, 0, 0),
+		VAlign = "center",
+		FoldWhenHidden = true,
+		Background = TRANSPARENT,
+		RolloverBackground = TRANSPARENT,
+		PressedBackground = TRANSPARENT,
+		FocusedBackground = TRANSPARENT,
+		MouseCursor = "CommonAssets/UI/Cursors/Win11HandCursor.tga",
+		TextStyle = "ModManagerText",
+		TextColor = HEADER_ACTION_TEXT_COLOR,
+		RolloverTextColor = HEADER_ACTION_ROLLOVER_TEXT_COLOR,
+		Translate = false,
+		Text = DAM_State.GetButtonText(),
+		OnPress = function(self, gamepad)
+			DAM_ModControl.Toggle()
 		end,
-		"OnPress", function(self, gamepad)
-			DAM_ModControl.Toggle(GetDialog(self))
-		end,
-	})
+	}, parent)
+	live_buttons[button] = true
+	DAM_UI.UpdateButton(button)
+
+	DAM_Debug.Info("UI", "Added toggle after Installed Mods count", {
+		anchor_id = COUNT_LABEL_ID,
+		button_id = DAM_Config.BUTTON_ID,
+	}, "DEBUG_UI")
+	return true
 end
 
 function DAM_UI.ApplyModBehavior()
@@ -90,79 +116,50 @@ function DAM_UI.ApplyModBehavior()
 		DAM_Debug.Info("UI", "Installed Mods button is disabled by configuration", nil, "DEBUG_UI")
 		return false
 	end
-	if type(XTemplates) ~= "table" or type(XTemplates.ModsUIMainContent) ~= "table" then
-		DAM_Debug.Warn("UI", "ModsUIMainContent template is unavailable", nil, "DEBUG_UI")
-		return false
-	end
-
-	local existing = find_element(XTemplates.ModsUIMainContent, "Id", DAM_Config.BUTTON_ID)
-	if existing then
-		DAM_Debug.Info("UI", "Installed Mods button already present", {
-			button_id = DAM_Config.BUTTON_ID,
-		}, "DEBUG_UI")
+	if open_wrapper and ModManagerMainContent and ModManagerMainContent.Open == open_wrapper then
 		return true
 	end
-
-	local anchor, parent, anchor_index = find_element(
-		XTemplates.ModsUIMainContent,
-		"Id",
-		"idTextInstalled"
-	)
-	if anchor == nil or parent == nil then
-		DAM_Debug.Error("UI", "Installed Mods count anchor was not found", {
-			anchor_id = "idTextInstalled",
-		}, "DEBUG_UI")
+	if type(ModManagerMainContent) ~= "table"
+		or type(ModManagerMainContent.Open) ~= "function"
+		or type(XTextButton) ~= "table"
+		or type(GetDialogMode) ~= "function"
+	then
+		DAM_Debug.Warn("UI", "Mod Manager page class is unavailable", nil, "DEBUG_UI")
 		return false
 	end
 
-	injected_element = create_button_element()
-	injected_parent = parent
-	table.insert(parent, anchor_index + 1, injected_element)
-
-	DAM_Debug.Info("UI", "Added toggle after Installed Mods count", {
-		anchor_id = "idTextInstalled",
-		button_id = DAM_Config.BUTTON_ID,
-	}, "DEBUG_UI")
+	local captured_open = ModManagerMainContent.Open
+	original_open = captured_open
+	open_wrapper = function(self, ...)
+		local ok, err = pcall(attach_button, self)
+		if ok ~= true then
+			DAM_Debug.Error("UI", "Adding the Installed Mods toggle failed", {
+				error = err,
+			}, "DEBUG_UI")
+		end
+		return captured_open(self, ...)
+	end
+	ModManagerMainContent.Open = open_wrapper
 	return true
 end
 
 function DAM_UI.RestoreVanillaBehavior()
 	for button in pairs(live_buttons) do
-		if button.window_state ~= "destroying" and type(button.delete) == "function" then
+		if is_live(button) and type(button.delete) == "function" then
 			button:delete()
 		end
 		live_buttons[button] = nil
 	end
 
-	local parent = injected_parent
-	local element = injected_element
-
-	if type(parent) == "table" and element then
-		for index = #parent, 1, -1 do
-			if parent[index] == element then
-				table.remove(parent, index)
-				injected_element = false
-				injected_parent = false
-				DAM_Debug.Info("UI", "Removed Installed Mods toggle", {
-					button_id = DAM_Config.BUTTON_ID,
-				}, "DEBUG_UI")
-				return true
-			end
-		end
+	if open_wrapper and type(ModManagerMainContent) == "table"
+		and ModManagerMainContent.Open == open_wrapper
+	then
+		ModManagerMainContent.Open = original_open
+		DAM_Debug.Info("UI", "Removed Installed Mods toggle", {
+			button_id = DAM_Config.BUTTON_ID,
+		}, "DEBUG_UI")
 	end
-
-	if type(XTemplates) == "table" and type(XTemplates.ModsUIMainContent) == "table" then
-		local existing, existing_parent, existing_index = find_element(
-			XTemplates.ModsUIMainContent,
-			"Id",
-			DAM_Config.BUTTON_ID
-		)
-		if existing and existing_parent then
-			table.remove(existing_parent, existing_index)
-		end
-	end
-
-	injected_element = false
-	injected_parent = false
+	original_open = false
+	open_wrapper = false
 	return true
 end

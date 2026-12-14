@@ -1,68 +1,63 @@
 -- dam_disable_guard.lua
--- Restores all mod-owned state before vanilla disables this mod.
+-- Restores the remembered mods when the player disables this mod while a
+-- snapshot is pending.
+--
+-- In the 1.2 Mod Manager, the Enable toggle disables a mod through
+-- ModManagerPlayset:AsyncDisableMod(mod_data, dialog), which also disables
+-- the mods that depend on it. The wrapper re-enables the remembered mods in
+-- the same playset first, so closing the Mod Manager applies both changes
+-- together. The mod is unloaded later, when the game reloads mods.
 
 DAM_DisableGuard = {}
 
 local MOD_ID = DAM_Config.MOD_ID
-local original_turn_mod_off = false
-local turn_mod_off_wrapper = false
-local teardown_in_progress = false
-local internal_self_disable_depth = 0
-local guard_active = false
+local original_disable = false
+local disable_wrapper = false
 
-local function prepare_for_disable()
-	if teardown_in_progress == true then
-		return true
+local function is_this_mod(mod_data)
+	if type(mod_data) ~= "table" or type(mod_data.GetProvider) ~= "function" then
+		return false
 	end
-
-	teardown_in_progress = true
-	local restored = DAM_Lifecycle.RestoreVanillaBehavior()
-	teardown_in_progress = false
-	return restored
+	local local_data = GetLocalAndProvider(mod_data)
+	return local_data ~= nil and local_data.id == MOD_ID
 end
 
 function DAM_DisableGuard.ApplyModBehavior()
-	if turn_mod_off_wrapper and TurnModOff == turn_mod_off_wrapper then
+	if disable_wrapper and ModManagerPlayset and ModManagerPlayset.AsyncDisableMod == disable_wrapper then
 		return true
 	end
-	if type(TurnModOff) ~= "function" then
+	if type(ModManagerPlayset) ~= "table"
+		or type(ModManagerPlayset.AsyncDisableMod) ~= "function"
+		or type(GetLocalAndProvider) ~= "function"
+	then
+		DAM_Debug.Warn("Guard", "Playset disable method is unavailable", nil, "DEBUG_CONTROL")
 		return false
 	end
 
-	local captured_turn_mod_off = TurnModOff
-	original_turn_mod_off = captured_turn_mod_off
-	turn_mod_off_wrapper = function(mod_id, ...)
-		if guard_active == true
-			and mod_id == MOD_ID
-			and internal_self_disable_depth == 0
-		then
-			prepare_for_disable()
+	local captured_disable = ModManagerPlayset.AsyncDisableMod
+	original_disable = captured_disable
+	disable_wrapper = function(playset, mod_data, ...)
+		if is_this_mod(mod_data) then
+			local restored, err = DAM_ModControl.RestoreForModDisable(playset)
+			if restored ~= true then
+				DAM_Debug.Error("Guard", "Remembered mods were not restored before self-disable", {
+					error = err,
+				}, "DEBUG_CONTROL")
+			end
 		end
-		return captured_turn_mod_off(mod_id, ...)
+		return captured_disable(playset, mod_data, ...)
 	end
-	guard_active = true
-	TurnModOff = turn_mod_off_wrapper
+	ModManagerPlayset.AsyncDisableMod = disable_wrapper
 	return true
 end
 
-function DAM_DisableGuard.RunWithSelfDisableSuppressed(callback)
-	internal_self_disable_depth = internal_self_disable_depth + 1
-	local ok, result, err = pcall(callback)
-	internal_self_disable_depth = internal_self_disable_depth - 1
-	if ok ~= true then
-		error(result)
-	end
-	return result, err
-end
-
 function DAM_DisableGuard.RestoreVanillaBehavior()
-	guard_active = false
-	if turn_mod_off_wrapper and TurnModOff == turn_mod_off_wrapper then
-		TurnModOff = original_turn_mod_off
+	if disable_wrapper and type(ModManagerPlayset) == "table"
+		and ModManagerPlayset.AsyncDisableMod == disable_wrapper
+	then
+		ModManagerPlayset.AsyncDisableMod = original_disable
 	end
-	original_turn_mod_off = false
-	turn_mod_off_wrapper = false
-	teardown_in_progress = false
-	internal_self_disable_depth = 0
+	original_disable = false
+	disable_wrapper = false
 	return true
 end

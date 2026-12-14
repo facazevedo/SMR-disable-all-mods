@@ -1,29 +1,42 @@
 # Disable All Mods
 
 Surviving Mars Relaunched interface mod that adds a text button immediately to
-the right of the `N mods installed` count on the **Installed Mods** page.
+the right of the `N mods subscribed` count on the **Installed Mods** page of the
+Mod Manager.
 
-- **Disable all mods** stores the exact active mod load order, disables every
-  active mod except `Disable All Mods`, and changes the caption to
-  **Reenable previous mods**.
-- **Reenable previous mods** restores every still-installed remembered mod in
-  its original order, keeps this mod active, clears the snapshot, and changes
-  the caption back.
+- **Disable all mods** remembers every enabled mod in the playset (each by its
+  source: local, Steam or Paradox), disables all of them except
+  `Disable All Mods`, and changes the caption to **Reenable previous mods**.
+- **Reenable previous mods** disables whatever was enabled since, re-enables
+  every remembered mod that is still subscribed, keeps this mod enabled, clears
+  the snapshot, and changes the caption back.
+- Changes are made in the game's playset, exactly like the Enable toggles. When
+  the Mod Manager closes, the game applies them: it syncs the change to the
+  Paradox account, saves, and reloads mods. The load order is the playset's own.
 - The snapshot uses the game's supported per-mod persistent storage, so it
-  survives a restart.
-- Disabling the mod itself first restores the remembered still-installed mods,
-  removes its Installed Mods action, clears its snapshot, cancels transient
-  work, restores the original vanilla function, and unloads its runtime globals.
+  survives a restart. Snapshots taken by version 14 (mod ids) are still restored.
+- Turning **Disable All Mods** off in the Mod Manager while a snapshot is
+  pending first re-enables the remembered mods, so closing the Mod Manager
+  applies both changes together. When the mod unloads it removes its button and
+  restores both wrapped game functions. If it is unloaded any other way, the
+  playset is left as the game applied it and the snapshot stays stored for the
+  next time the mod is enabled.
 
 The canonical mod version is `Mod/metadata.lua`.
 
-Version 14 targets Surviving Mars Relaunched **1.1.1.406343**. The installed
-ModTools sources retain `ModUI_Entry:FromModDef`, `SetEnabledAndSync`,
-`TurnModOff`, per-mod persistent storage, the lifecycle messages, and the
-`idTextInstalled` template anchor. No runtime behavior changes were needed.
+Version 15 targets Surviving Mars Relaunched **1.2** (Lua revision 411514),
+whose playset mod manager replaced the old Installed Mods template,
+`ModUI_Entry`, and `TurnModOff`. The mod now:
+
+- adds its button when `ModManagerMainContent` opens the Installed Mods
+  (`playset`) page, next to the `idModsCount` label;
+- edits `ModManagerContext.edited_playset` (the active playset) through
+  `ModManagerPlayset:SetEntryEnabled`, which stamps changes for Paradox sync;
+- wraps `ModManagerPlayset:AsyncDisableMod`, the Enable toggle's disable path,
+  to restore the remembered mods before this mod is disabled.
+
 The required Lua revision remains `350453`, matching the game's own
-`ModRequiredLuaRevision`; `saved_with_revision` records the editor save revision
-`405907` supplied by the author.
+`ModRequiredLuaRevision`.
 
 Run the local regression checks with Lua 5.4:
 
@@ -34,8 +47,14 @@ lua tests/dam_game_reference_test.lua 'C:/Program Files (x86)/Steam/steamapps/co
 ```
 
 The game-reference test reads the supplied installation without modifying it.
-It exercises the shipped mod-state functions and full Installed Mods template
-with engine services stubbed; it does not replace manual in-game verification.
+It checks the Mod Manager structures the mod relies on and runs the mod
+against the game's own playset methods with engine services stubbed; it does
+not replace manual in-game verification.
+
+For an in-game check under smr-harness, work on a clone of the playset
+(`g_ModManager.active_playset = g_ModManager.active_playset:Clone()`) and put
+the real playset back before the Mod Manager closes: the button changes the
+shared playset, which the game saves to the account and syncs to Paradox.
 
 The publication build keeps all diagnostic and operation-audit logging disabled.
 
@@ -47,16 +66,16 @@ assets under `Images/`. Publish or deploy the contents of `Mod/`.
 
 1. Enable **Disable All Mods** and at least two other mods.
 2. Open **Mod Manager > Installed Mods**.
-3. Confirm the button appears directly after the installed-mod count.
-4. Press **Disable all mods**, wait for the list to refresh, and close the Mod
-   Manager so the game reloads the selected mod set.
-5. Confirm only **Disable All Mods** remains enabled.
+3. Confirm the button appears directly after the `N mods subscribed` count, and
+   not on **Browse All**.
+4. Press **Disable all mods** and confirm every other toggle shows Disabled.
+5. Close the Mod Manager so the game applies the selection, and confirm only
+   **Disable All Mods** remains enabled.
 6. Reopen Installed Mods and confirm the caption is
    **Reenable previous mods**.
-7. Press it, close the Mod Manager, and confirm the prior mods return in their
-   original load order.
-8. Repeat both operations to verify idempotent UI injection and confirm the
+7. Press it, close the Mod Manager, and confirm the prior mods return.
+8. Repeat both operations to verify the button is added once and confirm the
    newest game log contains no `[Disable All Mods]` messages.
-9. Disable **Disable All Mods** while a snapshot is pending, close the Mod
-   Manager, and confirm the remembered remaining mods return while the custom
-   action and caption are absent.
+9. Press **Disable all mods**, turn **Disable All Mods** off with its toggle,
+   close the Mod Manager, and confirm the remembered mods return while the
+   button is gone.

@@ -1,4 +1,7 @@
--- Read-only compatibility regression against an explicitly supplied ModTools source.
+-- Read-only compatibility regression against an explicitly supplied ModTools
+-- source of Surviving Mars Relaunched 1.2 (playset mod manager). The game's
+-- own ModManagerPlayset methods run the playset; engine services around them
+-- are stubbed. It does not replace in-game verification.
 local game_source = assert(arg[1], "supply the installed game's ModTools/Src path")
 local payload = arg[2] or "Mod/Code"
 
@@ -9,111 +12,172 @@ local function read_reference(path)
 	return source
 end
 
-local manager_source = read_reference("CommonLua/UI/ModManager.lua")
-local function load_engine_function(signature)
-	local start = assert(manager_source:find("function " .. signature, 1, true), signature)
-	local finish = assert(manager_source:find("\nend", start, true), signature)
-	assert(load(manager_source:sub(start, finish + 3), "@game/" .. signature))()
+local manager_source = read_reference("CommonLua/Libs/ModManager/ModManager.lua")
+local mod_source = read_reference("CommonLua/Modding/Mod.lua")
+local page_source = read_reference("CommonLua/Libs/ModManager/Classes/XDef/ModManagerMainContent.generated.lua")
+local enable_source = read_reference("CommonLua/Libs/ModManager/Classes/XDef/ModManagerButtonEnable.generated.lua")
+
+local function source_between(source, first, last_signature)
+	local start = assert(source:find(first, 1, true), first)
+	local last = assert(source:find(last_signature, start, true), last_signature)
+	local finish = assert(source:find("\nend", last, true), last_signature)
+	return source:sub(start, finish + 3)
+end
+local function load_engine(first, last_signature)
+	local code = source_between(manager_source, first, last_signature or first)
+	assert(load(code, "@game/" .. first))()
 end
 
-function table.find(list, value)
+-- The structures the mod relies on.
+assert(page_source:find("DefineClass.ModManagerMainContent", 1, true), "ModManagerMainContent class is gone")
+assert(page_source:find("function ModManagerMainContent:Open(", 1, true), "ModManagerMainContent:Open is gone")
+local count_label = page_source:find('Id = "idModsCount"', 1, true)
+assert(count_label, "Installed Mods count label idModsCount is gone")
+local row = page_source:sub(1, count_label):match(".*(XContextWindow:new%(%{.-LayoutMethod = \"HList\")")
+assert(row, "the count label no longer sits in a horizontal row")
+assert(page_source:find('"<count> mods subscribed"', 1, true), "the playset page count text changed")
+assert(enable_source:find("playset.AsyncDisableMod", 1, true), "the Enable toggle no longer disables through the playset")
+assert(manager_source:find("self.edited_playset = mod_manager.active_playset", 1, true),
+	"the Mod Manager no longer edits the active playset in place")
+assert(manager_source:find("active_playset:AsyncSyncEnabledMods(self.synced_playset)", 1, true),
+	"closing the Mod Manager no longer syncs the playset")
+assert(mod_source:find('Msg("ModUnloadLua", mod_def.id)', 1, true), "ModUnloadLua is no longer sent")
+assert(mod_source:find('Msg("ModsReloaded", has_data)', 1, true), "ModsReloaded is no longer sent")
+assert(mod_source:find('rawset(env, "WriteModPersistentStorageTable"', 1, true), "persistent storage writer is gone")
+assert(mod_source:find('rawset(env, "CurrentModStorageTable"', 1, true), "persistent storage table is gone")
+local blacklist = mod_source:sub(mod_source:find("ModEnvBlacklist = {", 1, true), mod_source:find("\n}\n", mod_source:find("ModEnvBlacklist = {", 1, true), true))
+for _, name in ipairs({ "g_ModManager", "ModManagerPlayset", "ModManagerMainContent", "GetLocalAndProvider",
+	"XTextButton", "GetDialogMode", "ObjModified", "CreateRealTimeThread" }) do
+	assert(not blacklist:find("\n\t" .. name .. " = true", 1, true), name .. " is hidden from mods")
+end
+assert(blacklist:find("\n\tAccountStorage = true", 1, true), "expected AccountStorage to stay hidden from mods")
+
+-- Engine helpers the real playset methods use.
+function table.find(list, key, value)
+	if value == nil then
+		for index = 1, #list do
+			if list[index] == key then return index end
+		end
+		return
+	end
 	for index = 1, #list do
-		if list[index] == value then return index end
+		if type(list[index]) == "table" and list[index][key] == value then return index end
 	end
 end
-function table.insert_unique(list, value)
-	if not table.find(list, value) then list[#list + 1] = value end
+function table.keys(source)
+	local result = {}
+	for key in pairs(source) do result[#result + 1] = key end
+	return result
 end
-function table.remove_entry(list, value)
-	local index = table.find(list, value)
-	if index then table.remove(list, index) end
-end
-
--- These engine functions retain their real access to account state. Mod-owned
--- code below gets a sandbox that cannot access AccountStorage or its save API.
-AccountStorage = { LoadMods = { "Alpha", "DisableAllMods", "Beta" } }
-load_engine_function("TurnModOn(id)")
-load_engine_function("TurnModOff(id)")
-local vanilla_turn_mod_off = TurnModOff
-ModUI_Entry = {}
-load_engine_function("ModUI_Entry:SetEnabledAndSync(enabled, silent)")
-function ClearInstalledModsCorruptedStatus() end
-function ObjModified() end
-g_Pdx = { account = false }
-
-Mods = {
-	Alpha = { id = "Alpha" },
-	DisableAllMods = { id = "DisableAllMods" },
-	Beta = { id = "Beta" },
-}
-function ModUI_Entry:FromModDef(mod_def)
-	return setmetatable({
-		mod_def = mod_def,
-		Enabled = table.find(AccountStorage.LoadMods, mod_def.id) ~= nil,
-	}, { __index = self })
-end
-function ModUI_Entry:PdxModId() return false end
-g_InitialMods = { "Alpha", "DisableAllMods", "Beta" }
-ModsLoaded = { Mods.Alpha, Mods.DisableAllMods, Mods.Beta }
-
-function box(...) return { ... } end
-function point(...) return { ... } end
-function RGBA(...) return { ... } end
 function T(id, text) return text or id end
-XTemplates = {}
-function PlaceObj(class, properties, children)
-	local object = children or {}
-	if class == "XTemplate" then
-		object = properties
-		XTemplates[object.id] = object
-	else
-		for index = 1, #(properties or {}), 2 do
-			object[properties[index]] = properties[index + 1]
+function WaitDialog() error("the test playset must not prompt") end
+local modified = {}
+function ObjModified(object) modified[object] = true end
+function IsKindOf(object, class)
+	return type(object) == "table" and object.__kinds ~= nil and object.__kinds[class] == true
+end
+terminal = { desktop = {} }
+
+load_engine("function GetLocalAndProvider(mod_data)")
+ModManagerPlayset = {}
+ModManagerPlayset.__index = ModManagerPlayset
+load_engine("function ModManagerPlayset:SetTimestampChange(timestamp)")
+load_engine("function ModManagerPlayset:GetTimestampChange()")
+load_engine("function ModManagerPlayset:OnEntryChanged(entry)")
+load_engine("function ModManagerPlayset:SetEntryEnabled(entry, is_enabled, no_timestamp)")
+load_engine("function ModManagerPlayset:SetModEnabled(mod_data, is_enabled, no_timestamp)")
+load_engine("function ModManagerPlayset:FindEnabledEntry(mod_id)")
+load_engine("local function InternalFindDependents(mod_data, target, reaches, dependents)",
+	"function ModManagerPlayset:AsyncDisableMod(mod_data, dialog)")
+load_engine("function ModManagerPlayset:FindModEntryIndex(mod, provider, provider_id)")
+load_engine("function ModManagerPlayset:FindModEntry(...)")
+load_engine("function ModManagerPlayset:IsModEnabled(...)")
+local vanilla_disable = ModManagerPlayset.AsyncDisableMod
+
+local registry = {}
+local function provider_data(id, provider, provider_id)
+	local data = {
+		id = provider == "local" and id or nil,
+		provider = provider,
+		provider_id = provider_id,
+		__kinds = { ProviderModData = true },
+	}
+	function data:GetProvider() return self.provider end
+	function data:GetProviderId() return self.provider_id end
+	function data:AsyncRequestFullMetadata() end
+	function data:GetModDependencies() return {} end
+	function data:IsKindOf(class) return IsKindOf(self, class) end
+	registry[provider .. "|" .. provider_id] = data
+	return data
+end
+-- A Paradox mod is installed as a local copy linked to its provider data.
+local beta_remote = provider_data("Beta", "paradox", "1001")
+local beta_local = provider_data("Beta", "local", "PdxMods/pdx_1001_1/")
+beta_local.linked_provider_data, beta_remote.linked_provider_data = beta_remote, beta_local
+provider_data("Alpha", "local", "AppData/Mods/alpha/")
+local self_data = provider_data("DisableAllMods", "local", "AppData/Mods/disable-all-mods/")
+
+g_ModManager = {
+	provider_managers = { ["local"] = { sync_playset = false }, paradox = { sync_playset = true } },
+}
+function g_ModManager:GetProviderManager(provider) return self.provider_managers[provider] end
+function g_ModManager:GetModData(provider, provider_id) return registry[provider .. "|" .. provider_id] end
+
+local playset = setmetatable({
+	metadata = { timestamp_change = 100 },
+	subscribed_mods = {
+		{ id = "Alpha", provider = "local", provider_id = "AppData/Mods/alpha/", title = "Alpha", is_enabled = true },
+		{ id = "DisableAllMods", provider = "local", provider_id = "AppData/Mods/disable-all-mods/", title = "Disable All Mods", is_enabled = true },
+		{ id = "Beta", provider = "paradox", provider_id = "1001", title = "Beta", is_enabled = true },
+	},
+}, ModManagerPlayset)
+g_ModManager.active_playset = playset
+g_ModManager.context = { edited_playset = playset }
+
+-- Page stubs: the count row is a horizontal list holding idModsCount.
+local function new_page(mode)
+	local count_row = { { Id = "idFiltersCount" }, { Id = "idModsCount" } }
+	for index = 1, #count_row do count_row[index].parent = count_row end
+	return { mode = mode, { Id = "idAboveList", count_row } }, count_row
+end
+function GetDialogMode(window)
+	while window and not window.mode do window = window.parent end
+	return window and window.mode
+end
+XTextButton = {}
+function XTextButton:new(props, parent)
+	props.parent = parent
+	props.window_state = "open"
+	function props:SetText(text) self.Text = text end
+	function props:GetText() return self.Text end
+	function props:SetEnabled() end
+	function props:delete()
+		self.window_state = "destroying"
+		for index = #self.parent, 1, -1 do
+			if self.parent[index] == self then table.remove(self.parent, index) end
 		end
 	end
-	object.class = class
-	return object
+	parent[#parent + 1] = props
+	return props
 end
-assert(load(read_reference("Lua/XTemplates/ModsUIMainContent.lua"), "@game/ModsUIMainContent.lua"))()
+ModManagerMainContent = { Open = function() end }
+local vanilla_open = ModManagerMainContent.Open
+function box(...) return { ... } end
+function RGBA(...) return { ... } end
 
-local function count_button(root)
-	local count = root.Id == "idDisableAllModsPreviousToggle" and 1 or 0
-	for index = 1, #root do
-		if type(root[index]) == "table" then count = count + count_button(root[index]) end
-	end
-	return count
-end
-local function find_anchor_parent(root)
-	for index = 1, #root do
-		local child = root[index]
-		if type(child) == "table" then
-			if child.Id == "idTextInstalled" then return root, index end
-			local parent, child_index = find_anchor_parent(child)
-			if parent then return parent, child_index end
-		end
-	end
-end
-local template = assert(XTemplates.ModsUIMainContent)
-local anchor_parent, anchor_index = find_anchor_parent(template)
-assert(anchor_parent, "current game has no Installed Mods count anchor")
-local vanilla_children = #anchor_parent
-
-CurrentModDef = { version = 14 }
+CurrentModDef = { version = 15 }
 CurrentModStorageTable = {}
 function WriteModPersistentStorageTable() end
 local log_count = 0
 function ModLog() log_count = log_count + 1 end
 OnMsg = {}
-function CreateRealTimeThread(callback)
-	callback()
-	return false
-end
-function IsValidThread() return false end
-function DeleteThread() end
 
+-- Mod code runs in a sandbox without the account storage API, as in game.
 local sandbox = setmetatable({}, {
 	__index = function(_, key)
-		if key == "AccountStorage" or key == "SaveAccountStorage" then return nil end
+		if key == "AccountStorage" or key == "SaveAccountStorage" or key == "rawget" or key == "_G" then
+			return nil
+		end
 		return _G[key]
 	end,
 	__newindex = _G,
@@ -125,27 +189,35 @@ for _, name in ipairs({
 	assert(loadfile(payload .. "/" .. name .. ".lua", "t", sandbox))()
 end
 assert(DAM_ModControl.ValidateRuntime(), "current runtime API validation failed")
-assert(anchor_parent[anchor_index + 1].Id == DAM_Config.BUTTON_ID, "button is not after current count")
-assert(DAM_Lifecycle.ApplyModBehavior())
-assert(count_button(template) == 1, "reapply duplicated the button in the current template")
 
-local function assert_order(expected)
-	assert(table.concat(AccountStorage.LoadMods, ",") == expected, "unexpected active mod order")
+local page, count_row = new_page("playset")
+ModManagerMainContent.Open(page)
+assert(count_row[3] and count_row[3].Id == DAM_Config.BUTTON_ID, "button is not after the current count")
+
+local function enabled()
+	local result = {}
+	for _, entry in ipairs(playset.subscribed_mods) do
+		if entry.is_enabled then result[#result + 1] = entry.id end
+	end
+	return table.concat(result, ",")
 end
-assert(DAM_ModControl.Toggle(false))
-assert_order("DisableAllMods")
-assert(DAM_State.HasPreviousLoadOrder())
-assert(DAM_ModControl.Toggle(false))
-assert_order("Alpha,DisableAllMods,Beta")
-assert(not DAM_State.HasPreviousLoadOrder())
-assert(DAM_ModControl.Toggle(false))
-TurnModOff("DisableAllMods")
-assert_order("Alpha,Beta")
-assert(TurnModOff == vanilla_turn_mod_off, "vanilla function was not restored")
-assert(count_button(template) == 0, "current template retained the injected button")
-assert(#anchor_parent == vanilla_children, "current header structure was not restored")
+
+assert(DAM_ModControl.Toggle() == true, "disable failed on the real playset methods")
+assert(enabled() == "DisableAllMods", "disable produced " .. enabled())
+assert(playset:GetTimestampChange() ~= 100, "the Paradox change was not stamped for sync")
+assert(modified[beta_remote] and modified[beta_local], "the Paradox row was not refreshed")
+assert(DAM_ModControl.Toggle() == true, "restore failed on the real playset methods")
+assert(enabled() == "Alpha,DisableAllMods,Beta", "restore produced " .. enabled())
+
+assert(DAM_ModControl.Toggle() == true, "disable before self-disable failed")
+assert(playset:AsyncDisableMod(self_data, terminal.desktop) == true, "vanilla self-disable failed")
+assert(enabled() == "Alpha,Beta", "self-disable produced " .. enabled())
 assert(next(CurrentModStorageTable) == nil, "self-disable left a pending snapshot")
-assert(DAM_Lifecycle.RestoreVanillaBehavior(), "repeated cleanup failed")
+
+OnMsg.ModUnloadLua("DisableAllMods")
+assert(ModManagerMainContent.Open == vanilla_open, "unload left the page wrapper")
+assert(ModManagerPlayset.AsyncDisableMod == vanilla_disable, "unload left the playset wrapper")
+assert(#count_row == 2, "unload left the button on the page")
 assert(log_count == 0, "publication defaults emitted debug output")
 
 print("dam_game_reference_test: PASS (engine services stubbed; no in-game verification)")

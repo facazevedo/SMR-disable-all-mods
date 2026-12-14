@@ -42,17 +42,19 @@ function DAM_Lifecycle.ApplyModBehavior()
 	return true
 end
 
+-- Removes the button and both wrappers. The playset is left as the game last
+-- applied it: by unload time the Mod Manager has already applied the selection
+-- the player closed it with, and a pending snapshot stays stored for the next
+-- time this mod is enabled.
 function DAM_Lifecycle.RestoreVanillaBehavior()
-	local operation_cancelled = restore_subsystem(DAM_ModControl.CancelOperation)
-	local mods_restored = restore_subsystem(DAM_ModControl.RestoreForModDisable)
 	local ui_restored = restore_subsystem(DAM_UI.RestoreVanillaBehavior)
 	local guard_restored = restore_subsystem(DAM_DisableGuard.RestoreVanillaBehavior)
 	applied = false
-	DAM_Debug.Info("Lifecycle", "Restored vanilla Installed Mods template", nil, "DEBUG_LOGS")
-	return operation_cancelled == true
-		and mods_restored == true
-		and ui_restored == true
-		and guard_restored == true
+	DAM_Debug.Info("Lifecycle", "Restored vanilla Mod Manager behavior", {
+		guard_restored = guard_restored,
+		ui_restored = ui_restored,
+	}, "DEBUG_LOGS")
+	return ui_restored == true and guard_restored == true
 end
 
 function OnMsg.ModsReloaded()
