@@ -7,7 +7,7 @@ return PlaceObj('ModDef', {
 	'last_changes', "Translated into every language of the game: Brazilian Portuguese, French, German, Polish, Russian, Simplified Chinese, Spanish and Turkish. The buttons and the delete warning follow the game's language.",
 	'id', "DisableAllMods",
 	'author', "fredware",
-	'version', 19,
+	'version', 20,
 	'lua_revision', 350453,
 	'saved_with_revision', 411514,
 	'code', {
@@ -55,10 +55,10 @@ return PlaceObj('ModDef', {
 			language = "Turkish",
 		},
 	},
-	'saved', 1797261577,
-	'code_hash', 3786014615898752404,
-	'data_size', 2285447,
+	'saved', 1797264232,
+	'code_hash', -7898085956618374527,
+	'data_size', 2295556,
 	'pdx_id', 153351,
-	'pdx_version', "4",
+	'pdx_version', "5",
 	'steam_id', "3774857377",
 })
