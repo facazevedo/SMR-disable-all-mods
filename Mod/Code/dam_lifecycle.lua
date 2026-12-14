@@ -78,5 +78,6 @@ function OnMsg.ModUnloadLua(mod_id)
 	DAM_ModControl = nil
 	DAM_State = nil
 	DAM_Debug = nil
+	DAM_Text = nil
 	DAM_Config = nil
 end

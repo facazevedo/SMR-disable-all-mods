@@ -4,14 +4,15 @@ return PlaceObj('ModDef', {
 	'short_description', "Disable and reenable every other active mod.",
 	'tags', set( "TagInterface" ),
 	'image', "Mod/DisableAllMods/Images/final_composed_preview.jpg",
-	'last_changes', "New Delete all mods button, to the right of Disable all mods. After a warning with OK and Cancel, it deletes all mods except Disable All Mods, as each mod's trash button does: local mods are permanently deleted from your local Mods folder and Steam and Paradox mods are unsubscribed.",
+	'last_changes', "Translated into every language of the game: Brazilian Portuguese, French, German, Polish, Russian, Simplified Chinese, Spanish and Turkish. The buttons and the delete warning follow the game's language.",
 	'id', "DisableAllMods",
 	'author', "fredware",
-	'version', 18,
+	'version', 19,
 	'lua_revision', 350453,
 	'saved_with_revision', 411514,
 	'code', {
 		"Code/dam_config.lua",
+		"Code/dam_text.lua",
 		"Code/dam_debug.lua",
 		"Code/dam_state.lua",
 		"Code/dam_mod_control.lua",
@@ -19,6 +20,40 @@ return PlaceObj('ModDef', {
 		"Code/dam_disable_guard.lua",
 		"Code/dam_lifecycle.lua",
 		"Code/DisableAllMods.lua",
+	},
+	'loctables', {
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_Brazilian.csv",
+			language = "Brazilian",
+		},
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_French.csv",
+			language = "French",
+		},
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_German.csv",
+			language = "German",
+		},
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_Polish.csv",
+			language = "Polish",
+		},
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_Russian.csv",
+			language = "Russian",
+		},
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_Schinese.csv",
+			language = "Schinese",
+		},
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_Spanish.csv",
+			language = "Spanish",
+		},
+		{
+			filename = "Mod/DisableAllMods/Localization/dam_Turkish.csv",
+			language = "Turkish",
+		},
 	},
 	'saved', 1797261577,
 	'code_hash', 3786014615898752404,

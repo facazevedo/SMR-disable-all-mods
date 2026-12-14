@@ -51,6 +51,10 @@ assert(subscribe_source:find("g_ModManager:UnsubscribeMod(action.mod_data)", 1, 
 assert(manager_source:find("delete = { \"PrerequisiteDeleteConfirmed\", \"PrerequisiteDisabled\" }", 1, true),
 	"deleting a mod no longer requires it to be disabled first")
 assert(manager_source:find("ok_color = RGBA(242, 23, 72, 255)", 1, true), "the game's Delete prompt colors changed")
+-- The warning reuses the game's own translated Warning, OK and Cancel.
+for _, native in ipairs({ 'T(6899, "Warning")', 'T(6900, "OK")', 'T(1000909, "Cancel")' }) do
+	assert(manager_source:find(native, 1, true), "the game no longer has " .. native)
+end
 assert(manager_source:find("function ModManager:QueueUnsubscribedUninstalls(provider)", 1, true),
 	"unsubscribed Steam and Paradox mods are no longer uninstalled")
 assert(manager_source:find("local function InternalQueueAdd", 1, true) and
@@ -64,7 +68,7 @@ assert(mod_source:find('rawset(env, "WriteModPersistentStorageTable"', 1, true),
 assert(mod_source:find('rawset(env, "CurrentModStorageTable"', 1, true), "persistent storage table is gone")
 local blacklist = mod_source:sub(mod_source:find("ModEnvBlacklist = {", 1, true), mod_source:find("\n}\n", mod_source:find("ModEnvBlacklist = {", 1, true), true))
 for _, name in ipairs({ "g_ModManager", "ModManagerPlayset", "ModManagerMainContent", "GetLocalAndProvider",
-	"XTextButton", "GetDialogMode", "GetDialog", "ObjModified", "CreateRealTimeThread", "WaitDialog", "Untranslated" }) do
+	"XTextButton", "GetDialogMode", "GetDialog", "ObjModified", "CreateRealTimeThread", "WaitDialog", "T" }) do
 	assert(not blacklist:find("\n\t" .. name .. " = true", 1, true), name .. " is hidden from mods")
 end
 assert(blacklist:find("\n\tAccountStorage = true", 1, true), "expected AccountStorage to stay hidden from mods")
@@ -86,7 +90,10 @@ function table.keys(source)
 	for key in pairs(source) do result[#result + 1] = key end
 	return result
 end
-function T(id, text) return text or id end
+function T(id, text)
+	if type(id) == "table" then return id[2] end
+	return text or id
+end
 function WaitDialog() error("the test playset must not prompt") end
 local modified = {}
 function ObjModified(object) modified[object] = true end
@@ -204,7 +211,7 @@ local sandbox = setmetatable({}, {
 	__newindex = _G,
 })
 for _, name in ipairs({
-	"dam_config", "dam_debug", "dam_state", "dam_mod_control", "dam_ui",
+	"dam_config", "dam_text", "dam_debug", "dam_state", "dam_mod_control", "dam_ui",
 	"dam_disable_guard", "dam_lifecycle", "DisableAllMods",
 }) do
 	assert(loadfile(payload .. "/" .. name .. ".lua", "t", sandbox))()

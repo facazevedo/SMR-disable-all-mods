@@ -173,7 +173,7 @@ end
 
 function DAM_State.GetButtonText()
 	if DAM_State.HasPreviousMods() == true then
-		return DAM_Config.BUTTON_RESTORE_TEXT
+		return DAM_Text.Get("reenable_previous")
 	end
-	return DAM_Config.BUTTON_DISABLE_TEXT
+	return DAM_Text.Get("disable_all")
 end

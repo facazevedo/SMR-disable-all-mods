@@ -50,7 +50,7 @@ end
 
 local function button_text(kind)
 	if kind == "delete" then
-		return DAM_Config.DELETE_BUTTON_TEXT
+		return DAM_Text.Get("delete_all")
 	end
 	return DAM_State.GetButtonText()
 end
@@ -88,7 +88,7 @@ local function add_button(parent, kind, id, on_press)
 		TextStyle = "ModManagerText",
 		TextColor = HEADER_ACTION_TEXT_COLOR,
 		RolloverTextColor = HEADER_ACTION_ROLLOVER_TEXT_COLOR,
-		Translate = false,
+		Translate = true,
 		Text = button_text(kind),
 		OnPress = on_press,
 	}, parent)

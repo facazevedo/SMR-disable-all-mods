@@ -1,0 +1,9 @@
+ID,Text,Translation
+153351000101,"Disable all mods","Tüm modları devre dışı bırak"
+153351000102,"Reenable previous mods","Önceki modları yeniden etkinleştir"
+153351000103,"Delete all mods","Tüm modları sil"
+153351000104,"All mods will be deleted (except Disable All Mods): <mods>. Local mods are permanently deleted from your local Mods folder, and Steam and Paradox mods are unsubscribed. This cannot be undone.","Tüm modlar silinecek (Disable All Mods hariç): <mods>. Yerel modlar yerel Mods klasöründen kalıcı olarak silinecek ve Steam ile Paradox modlarının abonelikleri iptal edilecek. Bu işlem geri alınamaz."
+153351000105,"1 mod","1 mod"
+153351000106,"<count> mods","<count> mod"
+153351000107,"Delete All Mods","Tüm modları sil"
+153351000108,"There are no other mods to delete.","Silinecek başka mod yok."

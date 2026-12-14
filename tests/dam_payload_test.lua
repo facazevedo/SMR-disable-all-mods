@@ -40,7 +40,7 @@ local items = load_payload_file("items.lua")
 assert(metadata.class == "ModDef", "metadata.lua did not return a ModDef")
 assert(metadata.id == "DisableAllMods", "metadata.lua has the wrong mod id")
 assert(metadata.author == "fredware", "metadata.lua has the wrong author")
-assert(metadata.version == 18, "metadata.lua has the wrong canonical version")
+assert(metadata.version == 19, "metadata.lua has the wrong canonical version")
 assert(metadata.saved_with_revision == 411514, "metadata.lua has the wrong editor save revision")
 assert(
 	metadata.image == "Mod/DisableAllMods/Images/final_composed_preview.jpg",
@@ -49,12 +49,38 @@ assert(
 assert(type(metadata.tags) == "table" and metadata.tags.TagInterface == true, "metadata.lua lost the Interface tag")
 assert(type(metadata.code) == "table", "metadata.lua has no code load-order list")
 assert(type(items) == "table", "items.lua did not return a mod-item list")
-assert(#items == #metadata.code, "items.lua and metadata.lua code counts differ")
+
+-- Every official language of the game besides English (its Local/*.fpk packs).
+local OFFICIAL_LANGUAGES = { "Brazilian", "French", "German", "Polish", "Russian", "Schinese", "Spanish", "Turkish" }
+
+local code_items, loc_items = {}, {}
+for index = 1, #items do
+	local item = items[index]
+	if item.class == "ModItemLocTable" then
+		loc_items[#loc_items + 1] = item
+	else
+		assert(#loc_items == 0, "items.lua lists a code item after the translation tables")
+		code_items[#code_items + 1] = item
+	end
+end
+assert(#code_items == #metadata.code, "items.lua and metadata.lua code counts differ")
+
+assert(type(metadata.loctables) == "table" and #metadata.loctables == #OFFICIAL_LANGUAGES,
+	"metadata.lua does not register a table for every official language")
+assert(#loc_items == #OFFICIAL_LANGUAGES, "items.lua does not hold a ModItemLocTable for every official language")
+for index, language in ipairs(OFFICIAL_LANGUAGES) do
+	local path = "Mod/DisableAllMods/Localization/dam_" .. language .. ".csv"
+	assert(metadata.loctables[index].language == language and metadata.loctables[index].filename == path,
+		"metadata.lua loctable " .. index .. " is not " .. language)
+	assert(loc_items[index].language == language and loc_items[index].filename == path,
+		"items.lua loctable " .. index .. " is not " .. language)
+	assert(file_exists("Localization/dam_" .. language .. ".csv"), "missing translation table for " .. language)
+end
 
 local names = {}
 local code_files = {}
-for index = 1, #items do
-	local item = items[index]
+for index = 1, #code_items do
+	local item = code_items[index]
 	assert(item.class == "ModItemCode", "items.lua contains a non-code item")
 	assert(type(item.name) == "string" and item.name ~= "", "code item has no name")
 	assert(names[item.name] == nil, "duplicate code item name: " .. item.name)

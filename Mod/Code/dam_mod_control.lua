@@ -297,8 +297,8 @@ local function validate_delete_runtime()
 	if type(WaitDialog) ~= "function" then
 		missing[#missing + 1] = "WaitDialog"
 	end
-	if type(Untranslated) ~= "function" then
-		missing[#missing + 1] = "Untranslated"
+	if type(T) ~= "function" then
+		missing[#missing + 1] = "T"
 	end
 	if #missing > 0 then
 		DAM_Debug.Error("Control", "Delete runtime API is unavailable", {
@@ -431,8 +431,7 @@ local function delete_all_other_mods(playset)
 end
 
 local function prompt_text(count)
-	local mods = count == 1 and "1 mod" or string.format("%d mods", count)
-	return string.format(DAM_Config.DELETE_PROMPT_TEXT, mods)
+	return DAM_Text.Get("delete_warning", { mods = DAM_Text.ModCount(count) })
 end
 
 -- Asks for confirmation with the game's own prompt, then deletes. parent is the
@@ -454,16 +453,16 @@ function DAM_ModControl.DeleteAll(parent)
 	local prompt
 	if count == 0 then
 		prompt = {
-			title = Untranslated(DAM_Config.DELETE_NOTHING_TITLE),
-			text = Untranslated(DAM_Config.DELETE_NOTHING_TEXT),
-			ok_text = Untranslated(DAM_Config.DELETE_NOTHING_OK),
+			title = DAM_Text.Get("delete_nothing_title"),
+			text = DAM_Text.Get("delete_nothing"),
+			ok_text = DAM_Text.Get("ok"),
 		}
 	else
 		prompt = {
-			title = Untranslated(DAM_Config.DELETE_PROMPT_TITLE),
-			text = Untranslated(prompt_text(count)),
-			ok_text = Untranslated(DAM_Config.DELETE_PROMPT_OK),
-			cancel_text = Untranslated(DAM_Config.DELETE_PROMPT_CANCEL),
+			title = DAM_Text.Get("warning"),
+			text = prompt_text(count),
+			ok_text = DAM_Text.Get("ok"),
+			cancel_text = DAM_Text.Get("cancel"),
 			-- The colors of the game's own "Delete Mod?" prompt (PrerequisiteDeleteConfirmed).
 			ok_color = RGBA(242, 23, 72, 255),
 			ok_rollover_color = RGBA(252, 91, 121, 255),

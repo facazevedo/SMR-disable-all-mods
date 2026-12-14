@@ -1,0 +1,9 @@
+ID,Text,Translation
+153351000101,"Disable all mods","Отключить все моды"
+153351000102,"Reenable previous mods","Снова включить прежние моды"
+153351000103,"Delete all mods","Удалить все моды"
+153351000104,"All mods will be deleted (except Disable All Mods): <mods>. Local mods are permanently deleted from your local Mods folder, and Steam and Paradox mods are unsubscribed. This cannot be undone.","Все моды будут удалены (кроме Disable All Mods). Количество модов: <mods>. Локальные моды будут навсегда удалены из вашей локальной папки Mods, а подписки на моды Steam и Paradox будут отменены. Это действие необратимо."
+153351000105,"1 mod","1"
+153351000106,"<count> mods","<count>"
+153351000107,"Delete All Mods","Удалить все моды"
+153351000108,"There are no other mods to delete.","Других модов для удаления нет."

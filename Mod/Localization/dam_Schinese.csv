@@ -1,0 +1,9 @@
+ID,Text,Translation
+153351000101,"Disable all mods","禁用所有模组"
+153351000102,"Reenable previous mods","重新启用之前的模组"
+153351000103,"Delete all mods","删除所有模组"
+153351000104,"All mods will be deleted (except Disable All Mods): <mods>. Local mods are permanently deleted from your local Mods folder, and Steam and Paradox mods are unsubscribed. This cannot be undone.","所有模组都将被删除（Disable All Mods 除外）：<mods>。本地模组将从你的本地 Mods 文件夹中被永久删除，Steam 和 Paradox 模组将被取消订阅。此操作不可撤销。"
+153351000105,"1 mod","1个模组"
+153351000106,"<count> mods","<count>个模组"
+153351000107,"Delete All Mods","删除所有模组"
+153351000108,"There are no other mods to delete.","没有其他可删除的模组。"

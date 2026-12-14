@@ -164,7 +164,27 @@ function WaitDialog(name, parent, context)
 	end
 	return prompt_response
 end
-function Untranslated(text) return text end
+-- Native translatable texts: T(id, text) or T{id, text, name = value}.
+-- translate() renders one the way the game does, from the active language's
+-- table (TranslationTable, filled from a mod's ModItemLocTable CSV) or the
+-- English source, filling <name> placeholders.
+TranslationTable = {}
+function T(id, text)
+	if type(id) == "table" then
+		return { t_id = id[1], t_text = id[2], t_args = id }
+	end
+	return { t_id = id, t_text = text, t_args = {} }
+end
+local function translate(value)
+	if type(value) ~= "table" or value.t_id == nil then
+		return tostring(value)
+	end
+	local text = TranslationTable[value.t_id] or value.t_text
+	return (text:gsub("<([%w_]+)>", function(name)
+		local argument = value.t_args[name]
+		return argument ~= nil and translate(argument) or "<" .. name .. ">"
+	end))
+end
 function GetDialog(window) return "mod-manager-dialog" end
 reset_playset()
 
@@ -238,6 +258,7 @@ end
 OnMsg = {}
 
 load_code("dam_config.lua")
+load_code("dam_text.lua")
 load_code("dam_debug.lua")
 load_code("dam_state.lua")
 load_code("dam_mod_control.lua")
@@ -265,10 +286,12 @@ assert(count_row[3].TextStyle == "ModManagerText", "button does not use the coun
 assert(count_row[3].Background[4] == 0 and count_row[3].RolloverBackground[4] == 0, "button background is not transparent")
 assert(count_row[3].Margins[1] == 30, "button spacing changed")
 assert(count_row[3].TextColor[1] ~= count_row[3].RolloverTextColor[1], "button has no hover text color")
-assert(count_row[3]:GetText() == DAM_Config.BUTTON_DISABLE_TEXT, "initial caption is wrong")
+assert(translate(count_row[3]:GetText()) == "Disable all mods", "initial caption is wrong")
+assert(count_row[3].Translate == true, "the button does not translate its caption")
 local delete_button = count_row[4]
 assert(delete_button and delete_button.Id == DAM_Config.DELETE_BUTTON_ID, "delete button is not right of the toggle")
-assert(delete_button:GetText() == DAM_Config.DELETE_BUTTON_TEXT, "delete button caption is wrong")
+assert(translate(delete_button:GetText()) == "Delete all mods", "delete button caption is wrong")
+assert(delete_button.Translate == true, "the delete button does not translate its caption")
 assert(delete_button.TextStyle == count_row[3].TextStyle and delete_button.Margins[1] == 30,
 	"delete button does not match the toggle's style")
 ModManagerMainContent.Open(page)
@@ -289,7 +312,7 @@ assert(DAM_State.HasPreviousMods() == true, "disable did not store a snapshot")
 local remembered = DAM_State.GetPreviousMods()
 assert(ids_of(remembered) == "Alpha,Beta", "snapshot holds the wrong mods: " .. ids_of(remembered))
 assert(remembered[2].provider == "paradox" and remembered[2].provider_id == "1001", "snapshot lost the mod source")
-assert(button:GetText() == DAM_Config.BUTTON_RESTORE_TEXT, "caption did not switch to restore")
+assert(translate(button:GetText()) == "Reenable previous mods", "caption did not switch to restore")
 assert(timestamp_changes == 1, "synced provider change was not stamped")
 assert(modified[mod_data["paradox|1001"]], "disabled row was not refreshed")
 
@@ -297,7 +320,7 @@ assert(DAM_ModControl.Toggle() == true, "restore did not complete")
 assert(enabled_ids() == "Alpha,DisableAllMods,Beta", "restore produced " .. enabled_ids())
 assert(DAM_State.HasPreviousMods() == false, "restore left a snapshot")
 assert(next(CurrentModStorageTable) == nil, "restore left persistent state")
-assert(button:GetText() == DAM_Config.BUTTON_DISABLE_TEXT, "caption did not switch back")
+assert(translate(button:GetText()) == "Disable all mods", "caption did not switch back")
 
 -- Mods enabled after the snapshot are disabled on restore.
 assert(DAM_ModControl.Toggle() == true, "second disable did not complete")
@@ -319,9 +342,9 @@ playset.subscribed_mods[3].is_enabled = false
 CurrentModStorageTable.schema_version = 1
 CurrentModStorageTable.restore_available = true
 CurrentModStorageTable.previous_load_order = { "Alpha", "DisableAllMods", "Beta", "Removed" }
-assert(button:GetText() == DAM_Config.BUTTON_DISABLE_TEXT, "caption refreshed without an update")
+assert(translate(button:GetText()) == "Disable all mods", "caption refreshed without an update")
 DAM_UI.RefreshButtons()
-assert(button:GetText() == DAM_Config.BUTTON_RESTORE_TEXT, "legacy snapshot did not offer restore")
+assert(translate(button:GetText()) == "Reenable previous mods", "legacy snapshot did not offer restore")
 assert(DAM_ModControl.Toggle() == true, "legacy restore did not complete")
 assert(enabled_ids() == "Alpha,DisableAllMods,Beta", "legacy restore produced " .. enabled_ids())
 assert(next(CurrentModStorageTable) == nil, "legacy restore left persistent state")
@@ -393,10 +416,80 @@ assert(delete_button:Press() == nil, "delete button press failed")
 assert(#prompts == 1 and prompts[1].name == "ModManagerPromptQuestion", "delete did not ask for confirmation")
 assert(prompts[1].parent == "mod-manager-dialog", "the prompt is not owned by the Mod Manager dialog")
 local prompt = prompts[1].context
-assert(prompt.title == "Warning" and prompt.ok_text == "OK" and prompt.cancel_text == "Cancel",
+assert(translate(prompt.title) == "Warning" and translate(prompt.ok_text) == "OK" and translate(prompt.cancel_text) == "Cancel",
 	"the warning does not offer OK and Cancel")
-assert(prompt.text:find("^All mods will be deleted %(except Disable All Mods%): 4 mods%.") and prompt.text:find("cannot be undone"),
-	"the prompt does not count the mods or warn: " .. prompt.text)
+-- "Warning", "OK" and "Cancel" are the game's own texts, so the game's language packs translate them.
+assert(prompt.title.t_id == 6899 and prompt.ok_text.t_id == 6900 and prompt.cancel_text.t_id == 1000909,
+	"the warning does not reuse the game's translated Warning, OK and Cancel")
+local warning_text = translate(prompt.text)
+assert(warning_text == "All mods will be deleted (except Disable All Mods): 4 mods. Local mods are permanently deleted from your local Mods folder, and Steam and Paradox mods are unsubscribed. This cannot be undone.",
+	"the prompt does not count the mods or warn: " .. warning_text)
+assert(translate(DAM_Text.ModCount(1)) == "1 mod", "one mod is not singular")
+
+-- Every official language has a complete table, and the game's language picks it.
+local function read_csv(path)
+	local file = assert(io.open(path, "rb"))
+	local data = file:read("a")
+	file:close()
+	assert(data:sub(1, 3) ~= "\239\187\191", path .. " starts with a byte order mark")
+	local rows, row, field, i, quoted = {}, {}, {}, 1, false
+	while i <= #data do
+		local c = data:sub(i, i)
+		if quoted then
+			if c == '"' and data:sub(i + 1, i + 1) == '"' then field[#field + 1] = '"'; i = i + 1
+			elseif c == '"' then quoted = false
+			else field[#field + 1] = c end
+		elseif c == '"' then quoted = true
+		elseif c == "," then row[#row + 1] = table.concat(field); field = {}
+		elseif c == "\n" then row[#row + 1] = table.concat(field); field = {}; rows[#rows + 1] = row; row = {}
+		elseif c ~= "\r" then field[#field + 1] = c end
+		i = i + 1
+	end
+	assert(#field == 0 and #row == 0, path .. " does not end with a line break")
+	return rows
+end
+local function placeholders(text)
+	local found = {}
+	for name in text:gmatch("<([%w_]+)>") do found[#found + 1] = name end
+	table.sort(found)
+	return table.concat(found, ",")
+end
+local mod_messages = {}
+for key, message in pairs(DAM_Text.Messages) do
+	if message[1] >= 153351000000 then mod_messages[message[1]] = message[2] end
+end
+local official = { "Brazilian", "French", "German", "Polish", "Russian", "Schinese", "Spanish", "Turkish" }
+local tables = {}
+for _, language in ipairs(official) do
+	local rows = read_csv(source_root .. "/../Localization/dam_" .. language .. ".csv")
+	assert(rows[1][1] == "ID" and rows[1][2] == "Text" and rows[1][3] == "Translation", language .. " header is wrong")
+	local seen, translations = {}, {}
+	for index = 2, #rows do
+		local id = tonumber(rows[index][1])
+		local source = mod_messages[id]
+		assert(source, language .. " has an unknown ID " .. tostring(rows[index][1]))
+		assert(not seen[id], language .. " repeats ID " .. id)
+		seen[id] = true
+		assert(rows[index][2] == source, language .. " row " .. id .. " does not match the English source")
+		local translation = rows[index][3]
+		-- Some rows are the same in English (for example "1 mod"), so only emptiness is an error.
+		assert(translation ~= nil and translation ~= "",
+			language .. " row " .. id .. " is not translated")
+		assert(placeholders(translation) == placeholders(source), language .. " row " .. id .. " changes the placeholders")
+		translations[id] = translation
+	end
+	for id in pairs(mod_messages) do
+		assert(seen[id], language .. " is missing ID " .. id)
+	end
+	tables[language] = translations
+end
+TranslationTable = tables.German
+assert(translate(prompt.text) == "Alle Mods werden gelöscht (außer Disable All Mods): 4 Mods. Lokale Mods werden dauerhaft aus deinem lokalen Mods-Ordner gelöscht, und die Abos von Steam- und Paradox-Mods werden beendet. Dies kann nicht rückgängig gemacht werden.",
+	"the German warning is wrong: " .. translate(prompt.text))
+assert(translate(delete_button:GetText()) == "Alle Mods löschen", "the caption does not follow the game's language")
+TranslationTable = tables.Polish
+assert(translate(prompt.text):find("Liczba modów: 4%.") ~= nil, "the Polish warning does not show the count")
+TranslationTable = {}
 assert(prompt.ok_color and prompt.ok_color[1] == 242, "the prompt does not use the game's red Delete button")
 assert(#uninstall_queue == 0 and subscribed_ids() == "Alpha,DisableAllMods,Beta,Gamma,DisableAllMods,Dev,Remote",
 	"cancelling still removed mods")
@@ -433,7 +526,7 @@ assert(enabled_ids() == "DisableAllMods", "this mod was disabled or a deleted mo
 assert(playset.subscribed_mods[4].is_enabled == false, "the developer mod stays but is disabled by the earlier snapshot")
 local remaining = DAM_State.GetPreviousMods()
 assert(ids_of(remaining) == "Dev", "the snapshot still lists deleted mods: " .. ids_of(remaining))
-assert(button:GetText() == DAM_Config.BUTTON_RESTORE_TEXT, "the kept developer mod can no longer be restored")
+assert(translate(button:GetText()) == "Reenable previous mods", "the kept developer mod can no longer be restored")
 assert(DAM_ModControl.IsBusy() == false and delete_button.enabled == true, "delete left the operation busy")
 
 -- Deleting every remembered mod clears the snapshot.
@@ -442,14 +535,14 @@ mod_data["local|Mods/dev/"].source = "appdata"
 assert(DAM_ModControl.Toggle() == true, "disable before full delete did not complete")
 DAM_ModControl.DeleteAll("mod-manager-dialog")
 assert(DAM_State.HasPreviousMods() == false, "deleting every remembered mod left a snapshot")
-assert(button:GetText() == DAM_Config.BUTTON_DISABLE_TEXT, "the toggle still offers to reenable deleted mods")
+assert(translate(button:GetText()) == "Disable all mods", "the toggle still offers to reenable deleted mods")
 
 -- Pressed again before the game has finished deleting, mods already queued
 -- are not counted again, so with nothing else installed the prompt only informs.
 local queued_before = #uninstall_queue
 prompts = {}
 DAM_ModControl.DeleteAll("mod-manager-dialog")
-assert(#prompts == 1 and prompts[1].context.text == DAM_Config.DELETE_NOTHING_TEXT, "no-op delete did not inform")
+assert(#prompts == 1 and translate(prompts[1].context.text) == "There are no other mods to delete.", "no-op delete did not inform")
 assert(prompts[1].context.cancel_text == nil, "the information prompt offers a choice")
 assert(#uninstall_queue == queued_before, "a no-op delete queued an uninstall")
 prompt_response = "cancel"
@@ -479,7 +572,7 @@ assert(ModManagerPlayset.AsyncDisableMod == vanilla_disable, "unload left the di
 assert(snapshot_before_unload == true and CurrentModStorageTable.restore_available == true,
 	"unload must keep a pending snapshot for the next enable")
 for _, name in ipairs({ "DAM_Main", "DAM_Lifecycle", "DAM_DisableGuard", "DAM_UI",
-	"DAM_ModControl", "DAM_State", "DAM_Debug", "DAM_Config" }) do
+	"DAM_ModControl", "DAM_State", "DAM_Debug", "DAM_Text", "DAM_Config" }) do
 	assert(_G[name] == nil, "unload left " .. name .. " behind")
 end
 reload_handler()

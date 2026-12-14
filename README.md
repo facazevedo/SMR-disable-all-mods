@@ -19,6 +19,12 @@ the Mod Manager.
   uninstall queue (`ModManager:QueueUninstall`) removes its files. Developer
   mods, which the trash button cannot delete either, stay. Mods that are
   deleted leave a pending **Reenable previous mods** snapshot.
+- The buttons and the warning follow the game's language. Their texts are in
+  `Mod/Code/dam_text.lua` with stable translation IDs; `Mod/Localization/`
+  holds one table per official language besides English (Brazilian, French,
+  German, Polish, Russian, Schinese, Spanish, Turkish), registered as
+  `ModItemLocTable` items. **Warning**, **OK** and **Cancel** reuse the game's
+  own translations (IDs 6899, 6900, 1000909).
 - Changes are made in the game's playset, exactly like the Enable toggles. When
   the Mod Manager closes, the game applies them: it syncs the change to the
   Paradox account, saves, and reloads mods. The load order is the playset's own.
