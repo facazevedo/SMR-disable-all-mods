@@ -36,6 +36,12 @@ the Mod Manager.
   restores both wrapped game functions. If it is unloaded any other way, the
   playset is left as the game applied it and the snapshot stays stored for the
   next time the mod is enabled.
+- When more than one copy is installed and loaded (for example a Steam or
+  Paradox subscription next to a local copy), only the copy the game loads
+  last runs; the others add nothing. Mod globals are shared by every copy and
+  the last copy loaded owns them, and every copy receives `ModUnloadLua` for
+  the shared id, so before version 21 deleting one copy failed with
+  `Attempt to use an undefined global 'DAM_Lifecycle'`.
 
 The canonical mod version is `Mod/metadata.lua`.
 
@@ -61,6 +67,7 @@ Run the local regression checks with Lua 5.4:
 ```powershell
 lua tests/dam_unit_test.lua
 lua tests/dam_payload_test.lua
+lua tests/dam_multi_copy_test.lua
 lua tests/dam_game_reference_test.lua 'C:/Program Files (x86)/Steam/steamapps/common/Project Spark/ModTools/Src'
 ```
 

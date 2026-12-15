@@ -246,7 +246,8 @@ local vanilla_open = ModManagerMainContent.Open
 
 -- Persistent storage ----------------------------------------------------------
 
-CurrentModDef = { version = 15 }
+CurrentModDef = { id = "DisableAllMods", version = 15 }
+ModsLoaded = { CurrentModDef }
 CurrentModStorageTable = {}
 local persistent_writes = 0
 local persist_error = nil

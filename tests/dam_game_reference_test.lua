@@ -66,9 +66,17 @@ assert(mod_source:find('Msg("ModUnloadLua", mod_def.id)', 1, true), "ModUnloadLu
 assert(mod_source:find('Msg("ModsReloaded", has_data)', 1, true), "ModsReloaded is no longer sent")
 assert(mod_source:find('rawset(env, "WriteModPersistentStorageTable"', 1, true), "persistent storage writer is gone")
 assert(mod_source:find('rawset(env, "CurrentModStorageTable"', 1, true), "persistent storage table is gone")
+-- Several loaded copies of the mod (dam_lifecycle.lua): each copy has its own
+-- CurrentModDef, the copies run in ModsLoaded order, and their globals share
+-- one table, so the last copy run owns them.
+assert(mod_source:find('rawset(env, "CurrentModDef", self)', 1, true), "CurrentModDef is no longer set per copy")
+assert(mod_source:find("for _, mod in ipairs(ModsLoaded) do\n\t\tlocal loading_errors = mod:LoadCode()", 1, true),
+	"mod code no longer runs in ModsLoaded order")
+assert(mod_source:find("\trawset(original_G, key, value)\nend", 1, true), "mod globals are no longer shared")
 local blacklist = mod_source:sub(mod_source:find("ModEnvBlacklist = {", 1, true), mod_source:find("\n}\n", mod_source:find("ModEnvBlacklist = {", 1, true), true))
 for _, name in ipairs({ "g_ModManager", "ModManagerPlayset", "ModManagerMainContent", "GetLocalAndProvider",
-	"XTextButton", "GetDialogMode", "GetDialog", "ObjModified", "CreateRealTimeThread", "WaitDialog", "T" }) do
+	"XTextButton", "GetDialogMode", "GetDialog", "ObjModified", "CreateRealTimeThread", "WaitDialog", "T",
+	"ModsLoaded" }) do
 	assert(not blacklist:find("\n\t" .. name .. " = true", 1, true), name .. " is hidden from mods")
 end
 assert(blacklist:find("\n\tAccountStorage = true", 1, true), "expected AccountStorage to stay hidden from mods")
@@ -193,7 +201,8 @@ local vanilla_open = ModManagerMainContent.Open
 function box(...) return { ... } end
 function RGBA(...) return { ... } end
 
-CurrentModDef = { version = 15 }
+CurrentModDef = { id = "DisableAllMods", version = 15 }
+ModsLoaded = { CurrentModDef }
 CurrentModStorageTable = {}
 function WriteModPersistentStorageTable() end
 local log_count = 0

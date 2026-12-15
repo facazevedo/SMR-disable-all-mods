@@ -7,12 +7,52 @@ local MOD_ID = DAM_Config.MOD_ID
 local applied = false
 local unloaded = false
 
+-- More than one installed copy of this mod (for example a Steam or Paradox
+-- subscription next to a local copy) can be loaded at the same time under the
+-- same id. Mod code writes its globals into the one shared global table and
+-- ModsLoadCode runs the copies in ModsLoaded order, so the copy loaded last
+-- owns every DAM_* global. Only that copy acts: the others install nothing and
+-- ignore the ModsReloaded and ModUnloadLua messages, which every copy receives.
+-- CurrentModDef is set per copy, in each copy's own mod environment.
+local function resolve_active_copy()
+	local last_copy = nil
+	local copies = 0
+	for _, mod_def in ipairs(ModsLoaded) do
+		if mod_def.id == MOD_ID then
+			last_copy = mod_def
+			copies = copies + 1
+		end
+	end
+	if last_copy == nil then
+		DAM_Debug.Warn("Lifecycle", "This copy is not in ModsLoaded; acting as the only copy", {
+			mod_id = MOD_ID,
+		}, "DEBUG_LOGS")
+		return true, copies
+	end
+	return last_copy == CurrentModDef, copies
+end
+
+local is_active_copy, loaded_copies = resolve_active_copy()
+DAM_Debug.Info("Lifecycle", "Resolved the active loaded copy", {
+	is_active_copy = is_active_copy,
+	loaded_copies = loaded_copies,
+	source = type(CurrentModDef) == "table" and tostring(CurrentModDef.source) or "unknown",
+}, "DEBUG_LOGS")
+
 local function restore_subsystem(callback)
 	local ok, result = pcall(callback)
 	return ok == true and result == true
 end
 
 function DAM_Lifecycle.ApplyModBehavior()
+	if is_active_copy ~= true then
+		DAM_Debug.Info("Lifecycle", "Apply skipped", {
+			reason = "another_loaded_copy_is_active",
+			loaded_copies = loaded_copies,
+		}, "DEBUG_LOGS")
+		return false
+	end
+
 	local guard_applied = DAM_DisableGuard.ApplyModBehavior()
 	if guard_applied ~= true then
 		return false
@@ -57,14 +97,16 @@ function DAM_Lifecycle.RestoreVanillaBehavior()
 	return ui_restored == true and guard_restored == true
 end
 
+-- The handlers of an inactive copy return without touching any DAM_* global:
+-- the active copy may already have cleared them.
 function OnMsg.ModsReloaded()
-	if unloaded ~= true then
+	if is_active_copy == true and unloaded ~= true then
 		DAM_Lifecycle.ApplyModBehavior()
 	end
 end
 
 function OnMsg.ModUnloadLua(mod_id)
-	if mod_id ~= MOD_ID or unloaded == true then
+	if mod_id ~= MOD_ID or is_active_copy ~= true or unloaded == true then
 		return
 	end
 

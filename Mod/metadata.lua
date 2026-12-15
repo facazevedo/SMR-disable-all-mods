@@ -4,10 +4,10 @@ return PlaceObj('ModDef', {
 	'short_description', "Disable and reenable every other active mod.",
 	'tags', set( "TagInterface" ),
 	'image', "Mod/DisableAllMods/Images/final_composed_preview.jpg",
-	'last_changes', "Translated into every language of the game: Brazilian Portuguese, French, German, Polish, Russian, Simplified Chinese, Spanish and Turkish. The buttons and the delete warning follow the game's language.",
+	'last_changes', "Fixed an error when more than one copy of Disable All Mods is installed (for example a Steam or Paradox subscription and a local copy): only one copy runs now, and deleting or disabling either copy no longer shows \"Attempt to use an undefined global 'DAM_Lifecycle'\".",
 	'id', "DisableAllMods",
 	'author', "fredware",
-	'version', 20,
+	'version', 21,
 	'lua_revision', 350453,
 	'saved_with_revision', 411514,
 	'code', {
