@@ -109,6 +109,16 @@ function OnMsg.ModUnloadLua(mod_id)
 	if mod_id ~= MOD_ID or is_active_copy ~= true or unloaded == true then
 		return
 	end
+	-- A copy from version 20 or earlier knows nothing of the active copy and
+	-- tears the shared globals down from its own handler. Loaded before this
+	-- copy, its handler runs first and leaves nothing to restore here. In the
+	-- mod environment _G is the copy's own environment and rawget reads
+	-- through it to the shared globals (Mod.lua safe_rawget), without the
+	-- undefined-global assert.
+	if rawget(_G, "DAM_Lifecycle") == nil then
+		unloaded = true
+		return
+	end
 
 	unloaded = true
 	DAM_Lifecycle.RestoreVanillaBehavior()

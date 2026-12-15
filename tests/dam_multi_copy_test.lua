@@ -8,7 +8,11 @@
 --   errors of each (procall);
 -- * deleting one copy sends ModUnloadLua with the shared id, then reloads Lua,
 --   which clears the handlers and runs the remaining copy again.
+--
+-- Optional second argument: the Code folder of version 20 or earlier, to check
+-- a fixed copy loaded together with an older one.
 local source_root = arg[1] or "Mod/Code"
+local old_source_root = arg[2]
 local MOD_ID = "DisableAllMods"
 local FILES = {
 	"dam_config.lua", "dam_text.lua", "dam_debug.lua", "dam_state.lua", "dam_mod_control.lua",
@@ -98,8 +102,8 @@ local function Msg(message, ...)
 end
 
 -- Mod environments, as CreateLuaModEnv and ModEnvMeta build them.
-local function new_copy(source)
-	local mod_def = { id = MOD_ID, source = source }
+local function new_copy(source, code_root)
+	local mod_def = { id = MOD_ID, source = source, code_root = code_root or source_root }
 	mod_def.env = setmetatable({
 		CurrentModDef = mod_def,
 		CurrentModStorageTable = {},
@@ -120,7 +124,7 @@ end
 
 local function load_code(mod_def)
 	for _, name in ipairs(FILES) do
-		assert(loadfile(source_root .. "/" .. name, "t", mod_def.env))()
+		assert(loadfile(mod_def.code_root .. "/" .. name, "t", mod_def.env))()
 	end
 end
 
@@ -184,6 +188,23 @@ end
 
 run_case(3, "Paradox copy deleted")
 run_case(1, "local copy deleted")
+
+-- An older copy loaded first wraps the page itself and, from its own handler,
+-- tears the shared globals down before the fixed copy's handler runs. The
+-- game reloads Lua right after, which rebuilds the wrapped classes, so only
+-- the absence of errors and the cleared globals are checked here.
+if old_source_root then
+	local old_copy = new_copy("paradox", old_source_root)
+	local fixed_copy = new_copy("appdata")
+	reload_lua({ old_copy, fixed_copy })
+	assert(#handler_errors == 0, "old copy first: load raised " .. tostring(handler_errors[1]))
+	Msg("ModUnloadLua", MOD_ID)
+	assert(#handler_errors == 0, "old copy first: unload raised " .. tostring(handler_errors[1]))
+	for _, name in ipairs(MOD_GLOBALS) do
+		assert(rawget(_G, name) == nil, "old copy first: unload left " .. name .. " behind")
+	end
+	print("dam_multi_copy_test: older copy loaded first: PASS")
+end
 
 assert(mod_log_calls == 0, "publication defaults emitted debug output")
 

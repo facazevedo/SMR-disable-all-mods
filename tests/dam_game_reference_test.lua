@@ -73,6 +73,9 @@ assert(mod_source:find('rawset(env, "CurrentModDef", self)', 1, true), "CurrentM
 assert(mod_source:find("for _, mod in ipairs(ModsLoaded) do\n\t\tlocal loading_errors = mod:LoadCode()", 1, true),
 	"mod code no longer runs in ModsLoaded order")
 assert(mod_source:find("\trawset(original_G, key, value)\nend", 1, true), "mod globals are no longer shared")
+assert(mod_source:find("env._G = env", 1, true) and mod_source:find("env.rawget = safe_rawget", 1, true)
+	and mod_source:find("\t\treturn rawget(original_G, key)", 1, true),
+	"rawget(_G, name) no longer reads the shared globals from a mod")
 local blacklist = mod_source:sub(mod_source:find("ModEnvBlacklist = {", 1, true), mod_source:find("\n}\n", mod_source:find("ModEnvBlacklist = {", 1, true), true))
 for _, name in ipairs({ "g_ModManager", "ModManagerPlayset", "ModManagerMainContent", "GetLocalAndProvider",
 	"XTextButton", "GetDialogMode", "GetDialog", "ObjModified", "CreateRealTimeThread", "WaitDialog", "T",
@@ -210,15 +213,29 @@ function ModLog() log_count = log_count + 1 end
 OnMsg = {}
 
 -- Mod code runs in a sandbox without the account storage API, as in game.
-local sandbox = setmetatable({}, {
+-- As CreateLuaModEnv does, _G is the sandbox itself and rawget reads through
+-- it to the shared globals except hidden ones (Mod.lua safe_rawget).
+local HIDDEN = { AccountStorage = true, SaveAccountStorage = true }
+local real_rawget = rawget
+local sandbox
+sandbox = setmetatable({}, {
 	__index = function(_, key)
-		if key == "AccountStorage" or key == "SaveAccountStorage" or key == "rawget" or key == "_G" then
+		if HIDDEN[key] then
 			return nil
 		end
 		return _G[key]
 	end,
 	__newindex = _G,
 })
+rawset(sandbox, "_G", sandbox)
+rawset(sandbox, "rawget", function(t, key)
+	local value = real_rawget(t, key)
+	if value == nil and t == sandbox and not HIDDEN[key] then
+		return real_rawget(_G, key)
+	end
+	return value
+end)
+assert(load("return rawget(_G, 'AccountStorage')", "=hidden", "t", sandbox)() == nil, "the sandbox exposes AccountStorage")
 for _, name in ipairs({
 	"dam_config", "dam_text", "dam_debug", "dam_state", "dam_mod_control", "dam_ui",
 	"dam_disable_guard", "dam_lifecycle", "DisableAllMods",
