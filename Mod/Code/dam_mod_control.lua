@@ -490,6 +490,216 @@ function DAM_ModControl.DeleteAll(parent)
 	return true
 end
 
+-- Unsubscribe mods from Steam or Paradox ----------------------------------------
+--
+-- Unsubscribes every mod of one provider (Steam or Paradox) that is not enabled
+-- in the game. Mods cannot call the Steam or Paradox APIs: the game hides every
+-- Steam*, OnSteam*, AsyncSteam*, Pdx* and AsyncPdx* global from them
+-- (ModBlacklistPrefixes in SteamMods.lua and ParadoxMods.lua). Each mod is
+-- unsubscribed the way the game's own Unsubscribe button does it:
+-- ModManager:UnsubscribeMod removes it from the playset, and the game's uninstall
+-- queue (ModManager:QueueUninstall) unsubscribes the account, one mod at a time
+-- in the background (SteamModData:AsyncUninstall calls
+-- AsyncSteamWorkshopUnsubscribeItem, ParadoxModData:AsyncUninstall
+-- AsyncPdxUnsubscribeMods). Installed subscriptions the playset does not list are
+-- included. Every source of this mod is kept, and so are the mods a pending
+-- "Reenable previous mods" snapshot will enable again.
+
+local UNSUBSCRIBE_PROVIDERS = { steam = true, paradox = true }
+
+local function provider_manager(provider)
+	if UNSUBSCRIBE_PROVIDERS[provider] ~= true or type(g_ModManager) ~= "table"
+		or type(g_ModManager.GetProviderManager) ~= "function"
+	then
+		return nil
+	end
+	local manager = g_ModManager:GetProviderManager(provider)
+	if type(manager) ~= "table" then
+		return nil
+	end
+	return manager
+end
+
+function DAM_ModControl.IsProviderConnected(provider)
+	local manager = provider_manager(provider)
+	local connected = manager ~= nil and type(manager.IsLoggedIn) == "function" and manager:IsLoggedIn() and true or false
+	DAM_Debug.Info("Control", "Provider connection checked", {
+		connected = connected,
+		manager_available = manager ~= nil,
+		provider = provider,
+	}, "DEBUG_CONTROL")
+	return connected
+end
+
+local function validate_unsubscribe_runtime(provider)
+	local missing = {}
+	if provider_manager(provider) == nil then
+		missing[#missing + 1] = "g_ModManager:GetProviderManager(" .. tostring(provider) .. ")"
+	end
+	for _, method in ipairs({ "GetModData", "UnsubscribeMod", "QueueUninstall", "IsUninstallQueued" }) do
+		if type(g_ModManager) ~= "table" or type(g_ModManager[method]) ~= "function" then
+			missing[#missing + 1] = "g_ModManager:" .. method
+		end
+	end
+	if type(GetLocalAndProvider) ~= "function" then
+		missing[#missing + 1] = "GetLocalAndProvider"
+	end
+	if #missing > 0 then
+		DAM_Debug.Error("Control", "Unsubscribe runtime API is unavailable", {
+			missing = table.concat(missing, ", "),
+			provider = provider,
+		}, "DEBUG_CONTROL")
+		return false
+	end
+	return true
+end
+
+-- The playset the unsubscription edits. Outside the Mod Manager it is the active
+-- playset; an open Mod Manager editing another playset is refused, because
+-- QueueUninstall checks the enabled state in the active playset.
+local function unsubscribe_playset()
+	local manager = g_ModManager
+	local playset = manager.active_playset
+	if type(playset) ~= "table" or type(playset.subscribed_mods) ~= "table" then
+		return nil, "the active playset is unavailable"
+	end
+	local context = manager.context
+	if context and context.edited_playset and context.edited_playset ~= playset then
+		return nil, "the Mod Manager is not editing the active playset"
+	end
+	return playset
+end
+
+-- Sources and ids a pending "Reenable previous mods" snapshot will enable again.
+local function snapshot_keeps()
+	local sources, ids = {}, {}
+	if DAM_State.HasPreviousMods() == true then
+		local remembered, legacy_ids = DAM_State.GetPreviousMods()
+		for _, remembered_entry in ipairs(remembered) do
+			sources[source_key(remembered_entry.provider, remembered_entry.provider_id)] = true
+		end
+		for _, mod_id in ipairs(legacy_ids) do
+			ids[mod_id] = true
+		end
+	end
+	return sources, ids
+end
+
+-- Returns the provider's mods to unsubscribe and the number of disabled ones kept.
+local function collect_unsubscribe_targets(playset, provider)
+	local keep_sources, keep_ids = snapshot_keeps()
+	local targets, listed = {}, {}
+	local kept_count = 0
+
+	local function consider(mod_data, mod_id, key)
+		if mod_id == DAM_Config.MOD_ID or keep_sources[key] or (mod_id ~= nil and keep_ids[mod_id]) then
+			kept_count = kept_count + 1
+		elseif not g_ModManager:IsUninstallQueued(mod_data) then
+			targets[#targets + 1] = { mod_data = mod_data, mod_id = mod_id }
+		end
+	end
+
+	for _, entry in ipairs(playset.subscribed_mods) do
+		if entry.provider == provider then
+			local key = source_key(entry.provider, entry.provider_id)
+			listed[key] = true
+			if not entry.is_enabled then
+				local mod_data = g_ModManager:GetModData(entry.provider, entry.provider_id)
+				local local_data = mod_data and GetLocalAndProvider(mod_data)
+				local mod_id = entry.id or (local_data and local_data.id)
+				if mod_data == nil then
+					kept_count = kept_count + 1
+					DAM_Debug.Warn("Control", "Subscribed mod has no mod data and is kept", {
+						mod_id = mod_id,
+						provider = provider,
+					}, "DEBUG_CONTROL")
+				else
+					consider(mod_data, mod_id, key)
+				end
+			end
+		end
+	end
+
+	-- Installed subscriptions the playset does not list are not in the game either.
+	for _, mod_data in pairs(provider_manager(provider).mods_data or {}) do
+		local key = source_key(provider, mod_data:GetProviderId())
+		if not listed[key] and mod_data:IsInstalled() then
+			local local_data = GetLocalAndProvider(mod_data)
+			consider(mod_data, local_data and local_data.id, key)
+		end
+	end
+	return targets, kept_count
+end
+
+-- Returns how many mods of the provider would be unsubscribed now, or nil and
+-- the reason it cannot be counted.
+function DAM_ModControl.CountProviderUnsubscribeTargets(provider)
+	if validate_unsubscribe_runtime(provider) ~= true then
+		return nil, "unsubscribe runtime API is unavailable"
+	end
+	local playset, err = unsubscribe_playset()
+	if playset == nil then
+		return nil, err
+	end
+	local targets = collect_unsubscribe_targets(playset, provider)
+	return #targets
+end
+
+local function unsubscribe_provider_mods(provider)
+	local playset, err = unsubscribe_playset()
+	if playset == nil then
+		return false, err
+	end
+	local targets, kept_count = collect_unsubscribe_targets(playset, provider)
+	local queued_count, playset_only_count = 0, 0
+	for _, target in ipairs(targets) do
+		local data = target.mod_data
+		g_ModManager:UnsubscribeMod(data)
+		if data:IsInstalled() and not g_ModManager:IsUninstallQueued(data) then
+			g_ModManager:QueueUninstall(data)
+			queued_count = queued_count + 1
+		else
+			-- Not on disk: it only leaves the playset. For Paradox the game's account
+			-- sync then unsubscribes it at the next sign-in, the playset being newer.
+			playset_only_count = playset_only_count + 1
+			DAM_Debug.Warn("Control", "Subscribed mod is not installed and only left the playset", {
+				mod_id = target.mod_id,
+				provider = provider,
+			}, "DEBUG_CONTROL")
+		end
+		ObjModified(data)
+	end
+	DAM_Debug.Info("Control", "Unsubscribed provider mods that are not enabled", {
+		kept_count = kept_count,
+		playset_only_count = playset_only_count,
+		provider = provider,
+		queued_count = queued_count,
+		target_count = #targets,
+	}, "DEBUG_CONTROL")
+	return true
+end
+
+-- Unsubscribes every mod of the provider that is not enabled in the game. The
+-- caller has checked the connection and asked for confirmation.
+function DAM_ModControl.UnsubscribeProviderMods(provider)
+	if DAM_Config.ENABLE_MOD_CONTROL ~= true then
+		DAM_Debug.Warn("Control", "Unsubscribe ignored because mod control is disabled", nil, "DEBUG_CONTROL")
+		return false
+	end
+	if DAM_ModControl.IsBusy() then
+		DAM_Debug.Warn("Control", "Unsubscribe ignored because another operation is running", {
+			provider = provider,
+		}, "DEBUG_CONTROL")
+		return false
+	end
+	if validate_unsubscribe_runtime(provider) ~= true then
+		return false
+	end
+	return run_operation("unsubscribe_" .. provider, function()
+		return unsubscribe_provider_mods(provider)
+	end)
+end
+
 function DAM_ModControl.ValidateRuntime()
 	return validate_runtime()
 end

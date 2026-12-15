@@ -186,6 +186,13 @@ local function translate(value)
 	end))
 end
 function GetDialog(window) return "mod-manager-dialog" end
+-- Untranslated text renders as itself.
+function Untranslated(text)
+	if type(text) == "table" then
+		return text
+	end
+	return { t_id = "untranslated:" .. tostring(text), t_text = tostring(text), t_args = {} }
+end
 reset_playset()
 
 local function enabled_ids()
@@ -264,6 +271,7 @@ load_code("dam_debug.lua")
 load_code("dam_state.lua")
 load_code("dam_mod_control.lua")
 load_code("dam_ui.lua")
+load_code("dam_options.lua")
 load_code("dam_disable_guard.lua")
 load_code("dam_lifecycle.lua")
 load_code("DisableAllMods.lua")
@@ -272,6 +280,9 @@ assert(DAM_Config.DEBUG_LOGS == false, "publication build enabled the master deb
 assert(DAM_Config.DEBUG_CONTROL == false, "publication build enabled control logging")
 assert(DAM_Config.DEBUG_STATE == false, "publication build enabled state logging")
 assert(DAM_Config.DEBUG_UI == false, "publication build enabled UI logging")
+assert(DAM_Config.DEBUG_OPTIONS == false, "publication build enabled options logging")
+-- Without the options UI (not stubbed yet) the Mod Manager buttons still install.
+assert(DAM_Options.ApplyModBehavior() == false, "options applied without the options UI API")
 assert(AccountStorage == nil, "test must preserve the real mod sandbox restriction")
 assert(SaveAccountStorage == nil, "test must not expose the blacklisted account save API")
 assert(ModManagerMainContent.Open ~= vanilla_open, "page Open wrapper was not installed")
@@ -548,6 +559,395 @@ assert(prompts[1].context.cancel_text == nil, "the information prompt offers a c
 assert(#uninstall_queue == queued_before, "a no-op delete queued an uninstall")
 prompt_response = "cancel"
 
+-- Options > Mods > Disable All Mods ----------------------------------------------
+
+-- The game's options UI, as OptionsContentWindow, PropBool and MenuEntrySmall build it.
+table.find = table.find or function(list, value)
+	for index, item in ipairs(list) do
+		if item == value then return index end
+	end
+end
+table.remove_value = table.remove_value or function(list, value)
+	local index = table.find(list, value)
+	if index then table.remove(list, index) end
+end
+function IsKindOf(object, class) return type(object) == "table" and object.class == class end
+function TTranslate(value) return translate(value) end
+-- Texts concatenate like the game's T values.
+local text_meta = {}
+local function joined(text) return setmetatable({ t_id = "joined:" .. text, t_text = text, t_args = {} }, text_meta) end
+text_meta.__concat = function(left, right) return joined(translate(left) .. translate(right)) end
+function TLookupTag(tag) return joined(tag == "<bullet>" and "*" or tag) end
+function TSort(list, field)
+	-- Stable ascending sort by displayed text.
+	for index = 2, #list do
+		local item, position = list[index], index - 1
+		while position >= 1 and translate(list[position][field]) > translate(item[field]) do
+			list[position + 1] = list[position]
+			position = position - 1
+		end
+		list[position + 1] = item
+	end
+end
+function HasModsWithOptions() return false end
+const = { clrWhite = 1, clrGray = 2 }
+XScrollArea = { MouseWheelStep = 40 }
+
+local function new_window(class, props, parent)
+	local window = props or {}
+	window.class = class
+	window.window_state = "open"
+	window.parent = parent
+	function window:SetText(text) self.Text = text end
+	function window:SetVisible(visible) self.Visible = visible end
+	function window:SetDock(dock) self.Dock = dock end
+	function window:SetEnabled(enabled) self.enabled = enabled end
+	function window:SetLayoutVSpacing(spacing) self.spacing = spacing end
+	function window:Open() self.opened = true end
+	function window:ResolveId(id)
+		for _, child in ipairs(self) do
+			if child.Id == id then return child end
+		end
+	end
+	function window:delete()
+		self.window_state = "destroyed"
+		if self.parent then
+			for index = #self.parent, 1, -1 do
+				if self.parent[index] == self then table.remove(self.parent, index) end
+			end
+		end
+	end
+	if parent then parent[#parent + 1] = window end
+	return window
+end
+local function window_class(class)
+	return { new = function(_, props, parent) return new_window(class, props, parent) end }
+end
+MenuEntrySmall = window_class("MenuEntrySmall")
+InfopanelText = window_class("InfopanelText")
+InfopanelSectionTitle = window_class("InfopanelSectionTitle")
+InfopanelSection = { new = function(_, props, parent)
+	local section = new_window("InfopanelSection", props, parent)
+	section.idContent = new_window("XContentTemplate", {})
+	return section
+end }
+XCheckButton = { new = function(_, props, parent)
+	local checkbox = new_window("XCheckButton", props, parent)
+	function checkbox:SetCheck(check) self.checked = check end
+	return checkbox
+end }
+
+-- A list sorts its children by ZOrder (stable), as XWindow:SortChildren does.
+local function new_list(host)
+	local list = new_window("XList", { Id = "idList", content_window = true, host = host,
+		ShowPartialItems = false, UniformRowHeight = true, MouseWheelStep = 10 })
+	function list:SortChildren()
+		for index = 2, #self do
+			local item, position = self[index], index - 1
+			while position >= 1 and (self[position].ZOrder or 1) > (item.ZOrder or 1) do
+				self[position + 1] = self[position]
+				position = position - 1
+			end
+			self[position + 1] = item
+		end
+		return false
+	end
+	function list:InvalidateMeasure() self.measured = (self.measured or 0) + 1 end
+	return list
+end
+function GetParentOfKind(window, class)
+	return class == "OptionsContentWindow" and window.content_window and "content-window" or nil
+end
+local base_get_dialog = GetDialog
+function GetDialog(window)
+	while type(window) == "table" do
+		if window.host then return window.host end
+		window = window.parent
+	end
+	return base_get_dialog(window)
+end
+local dialog_modes = {}
+function SetDialogMode(window, mode, param)
+	dialog_modes[#dialog_modes + 1] = { mode = mode, param = param }
+end
+
+-- The options object the page edits: the game's PropBool row sets its property.
+OptionsObject = { properties = { { id = "MusicVolume", category = "Audio" } } }
+OptionsObj = { SetProperty = function(self, id, value) self[id] = value end }
+function ResolvePropObj(context) return context.obj end
+function ResolveValue(context, id)
+	local value = context.obj[id]
+	if value == nil then value = OptionsObject[id] end
+	return value
+end
+local function new_prop_row(list, prop)
+	local row = new_window("PropBool", { prop_meta = { id = prop.id, name = prop.name }, context = { obj = OptionsObj },
+		enabled = true }, list)
+	row.idOn = new_window("XText", { Visible = true })
+	row.idOff = new_window("XText", { Visible = true })
+	function row:OnPropUpdate(context, prop_meta, value)
+		self.idOn:SetVisible(value)
+		self.idOff:SetVisible(not value)
+	end
+	function row:OnMouseButtonDown(pos, button)
+		if button == "L" then
+			local value = not ResolveValue(self.context, self.prop_meta.id)
+			ResolvePropObj(self.context):SetProperty(self.prop_meta.id, value)
+			self:OnPropUpdate(self.context, self.prop_meta, value)
+		end
+	end
+	return row
+end
+-- The game builds a properties page from the option properties of its category.
+local function open_properties_page(page_param)
+	local list = new_list({ Mode = "properties", mode_param = page_param })
+	for _, prop in ipairs(OptionsObject.properties) do
+		if prop.category == page_param.id then
+			new_prop_row(list, prop)
+		end
+	end
+	return list
+end
+
+local questions, messages = {}, {}
+local question_response = "cancel"
+function WaitQuestion(parent, title, text, ok_text, cancel_text)
+	questions[#questions + 1] = { parent = parent, title = title, text = translate(text), ok = ok_text, cancel = cancel_text }
+	return question_response
+end
+function WaitMessage(parent, title, text, ok_text)
+	messages[#messages + 1] = { parent = parent, title = translate(title), text = translate(text), ok = ok_text }
+	return "ok"
+end
+
+-- Steam and Paradox provider managers.
+local logged_in = { steam = false, paradox = false }
+local provider_managers = {}
+for _, provider in ipairs({ "steam", "paradox" }) do
+	provider_managers[provider] = {
+		mods_data = {},
+		IsLoggedIn = function() return logged_in[provider] end,
+	}
+end
+function g_ModManager:GetProviderManager(provider) return provider_managers[provider] end
+
+-- No Mods category yet: the module adds the game's own "ModOptions" category.
+OptionsCategories = { { id = "Audio", display_name = "Audio" } }
+assert(DAM_Lifecycle.ApplyModBehavior() == true, "lifecycle apply with the options UI failed")
+local mods_category = OptionsCategories[2]
+assert(mods_category and mods_category.id == "ModOptions" and mods_category.DisableAllModsCreated,
+	"the missing Mods category was not created as the game's ModOptions category")
+assert(mods_category.no_edit() == false, "the Mods category is hidden although this mod lists options in it")
+assert(#OptionsObject.properties == 3, "the two options were not added to the options object")
+assert(DAM_Options.ApplyModBehavior() == true and #OptionsObject.properties == 3 and #OptionsCategories == 2,
+	"applying twice duplicated the options or the category")
+
+-- Options: the category row reads MODS.
+local options_list = new_list({ Mode = "options" })
+local category_row = new_window("MenuEntrySmall", { context = mods_category, Text = "MOD OPTIONS" }, options_list)
+OnMsg.XWindowRecreated(options_list)
+assert(category_row.Text ~= "MOD OPTIONS", "the category row was not relabelled Mods")
+
+-- Options > Mods: one entry, kept with the other mods' entries in alphabetical order.
+local mods_list = new_list({ Mode = "mod_choice" })
+local placeholder = new_window("XText", { Id = "idNoModsText", Visible = true, Dock = "top" }, mods_list)
+new_window("MenuEntrySmall", { Text = Untranslated("Zeta Mod") }, mods_list)
+new_window("MenuEntrySmall", { Text = Untranslated("Copy & Paste") }, mods_list)
+OnMsg.XWindowRecreated(mods_list)
+OnMsg.XWindowRecreated(mods_list)
+local function entry_names(list)
+	local names = {}
+	for _, row in ipairs(list) do
+		if row.class == "MenuEntrySmall" then names[#names + 1] = translate(row.Text) end
+	end
+	return table.concat(names, ",")
+end
+assert(entry_names(mods_list) == "Copy & Paste,Disable All Mods,Zeta Mod",
+	"the Mods list is not alphabetical or the entry was duplicated: " .. entry_names(mods_list))
+assert(placeholder.Visible == false, "\"Mod options are not yet available.\" is still shown")
+-- Another mod adding its entry later is sorted in too.
+new_window("MenuEntrySmall", { Text = Untranslated("Mute Notifications") }, mods_list)
+mods_list:SortChildren()
+assert(entry_names(mods_list) == "Copy & Paste,Disable All Mods,Mute Notifications,Zeta Mod",
+	"a later entry was not sorted: " .. entry_names(mods_list))
+local mods_entry = mods_list:ResolveId(DAM_Config.MODS_ENTRY_ID)
+mods_entry:OnPress()
+local page_param = dialog_modes[#dialog_modes].param
+assert(dialog_modes[#dialog_modes].mode == "properties" and page_param.id == DAM_Config.OPTIONS_PAGE_ID,
+	"the entry does not open the Disable All Mods page")
+
+-- Options > Mods > Disable All Mods: Info, then the Steam and Paradox options with check boxes.
+local page_list = open_properties_page(page_param)
+OnMsg.XWindowRecreated(page_list)
+OnMsg.XWindowRecreated(page_list)
+local order = {}
+for _, row in ipairs(page_list) do
+	order[#order + 1] = row.class == "PropBool" and translate(row.prop_meta.name) or translate(row.Text)
+end
+assert(table.concat(order, " | ") == "Info | Unsubscribe mods from Steam | Unsubscribe mods from Paradox",
+	"the page order is wrong: " .. table.concat(order, " | "))
+local steam_row, paradox_row = page_list[2], page_list[3]
+local steam_checkbox = steam_row:ResolveId(DAM_Config.CHECKBOX_ID)
+assert(steam_checkbox and steam_checkbox.checked == false and steam_row.idOn.Visible == false and steam_row.idOff.Visible == false,
+	"the option is not shown as an unchecked box")
+assert(OptionsObject.properties[2].default == false and OptionsObject.properties[2].storage == "none",
+	"the options must be off by default and never stored")
+local count_checkboxes = 0
+for _, child in ipairs(steam_row) do
+	if child.Id == DAM_Config.CHECKBOX_ID then count_checkboxes = count_checkboxes + 1 end
+end
+assert(count_checkboxes == 1, "recreating the page added a second check box")
+
+-- Info describes the mod.
+page_list[1]:OnPress()
+local info_param = dialog_modes[#dialog_modes].param
+assert(dialog_modes[#dialog_modes].mode == "items", "Info does not open its page")
+local info_list = new_list({ Mode = "items", mode_param = info_param })
+OnMsg.XWindowRecreated(info_list)
+local panel = info_list:ResolveId(DAM_Config.INFO_PANEL_ID)
+assert(panel, "the Info page shows no description")
+local info_text = {}
+for _, line in ipairs(panel.idContent) do info_text[#info_text + 1] = translate(line.Text) end
+info_text = table.concat(info_text, "\n")
+assert(info_text:find("Disable All Mods turns every other mod off", 1, true)
+	and info_text:find("Unsubscribe mods from Steam: after a warning", 1, true)
+	and info_text:find("Unsubscribe mods from Paradox: after a warning", 1, true), "the Info text is incomplete")
+assert(info_list.ShowPartialItems == true, "the Info panel may be cut off")
+-- The game reuses the list for the next page: the Info settings are given back.
+info_list.host = { Mode = "options" }
+OnMsg.XWindowRecreated(info_list)
+assert(info_list.ShowPartialItems == false and info_list.UniformRowHeight == true and info_list.MouseWheelStep == 10,
+	"leaving Info did not restore the list")
+
+-- Unsubscribing: Steam and Paradox mods that are not enabled.
+local function unsubscribe_playset()
+	mod_data = {}
+	local list = {
+		entry("Alpha", "local", "AppData/Mods/alpha/", true),
+		entry("DisableAllMods", "local", "AppData/Mods/disable-all-mods/", true),
+		entry("SteamOn", "steam", "5001", true),
+		entry("SteamOff", "steam", "5002", false),
+		entry("DisableAllMods", "steam", "5003", false),
+		entry("SteamRemembered", "steam", "5004", false),
+		entry("PdxOff", "paradox", "6001", false),
+		entry("PdxOn", "paradox", "6002", true),
+	}
+	playset = setmetatable({ subscribed_mods = list }, ModManagerPlayset)
+	g_ModManager.active_playset = playset
+	g_ModManager.context = nil
+	uninstall_queue = {}
+	provider_managers.steam.mods_data = {}
+	for _, id in ipairs({ "5001", "5002", "5003", "5004" }) do
+		provider_managers.steam.mods_data[id] = mod_data["steam|" .. id]
+	end
+	-- Installed on Steam but not in the game's list; and one not installed.
+	provider_managers.steam.mods_data["5009"] = add_mod("SteamOrphan", "steam", "5009")
+	provider_managers.steam.mods_data["5010"] = add_mod("SteamBrowse", "steam", "5010")
+	mod_data["steam|5010"].installed = false
+	provider_managers.paradox.mods_data = { ["6001"] = mod_data["paradox|6001"], ["6002"] = mod_data["paradox|6002"] }
+	-- A pending "Reenable previous mods" snapshot remembers SteamRemembered.
+	CurrentModStorageTable = {}
+	assert(DAM_State.CapturePreviousMods({ list[6] }) == true, "snapshot setup failed")
+	questions, messages = {}, {}
+end
+local function queued_ids()
+	local ids = {}
+	for _, data in ipairs(uninstall_queue) do ids[#ids + 1] = data.provider .. ":" .. data.id end
+	return table.concat(ids, ",")
+end
+
+-- Not connected: the warning asks to connect, nothing changes, the option turns off.
+unsubscribe_playset()
+steam_row:OnMouseButtonDown(nil, "L")
+assert(#messages == 1 and messages[1].text == "Steam is not connected. Start Steam, sign in, and start the game from Steam to unsubscribe mods from Steam.",
+	"no connect-to-Steam warning")
+assert(messages[1].title == "Warning", "the connect warning has no Warning title")
+assert(#questions == 0 and #uninstall_queue == 0 and #playset.subscribed_mods == 8, "unsubscribed while not connected")
+assert(OptionsObj[DAM_Config.STEAM_UNSUBSCRIBE_OPTION] == false and steam_checkbox.checked == false,
+	"the option stayed on after the connect warning")
+paradox_row:OnMouseButtonDown(nil, "L")
+assert(#messages == 2 and messages[2].text == "You are not signed in to your Paradox account. Sign in to Paradox to unsubscribe mods from Paradox.",
+	"no connect-to-Paradox warning")
+
+-- Connected, Cancel: nothing changes.
+logged_in.steam = true
+messages = {}
+question_response = "cancel"
+steam_row:OnMouseButtonDown(nil, "L")
+assert(#questions == 1, "turning the option on did not warn")
+assert(translate(questions[1].title) == "Warning" and translate(questions[1].ok) == "OK" and translate(questions[1].cancel) == "Cancel",
+	"the warning does not offer OK and Cancel")
+assert(questions[1].text == "Disable All Mods will connect to your Steam account and sync it with the game: every Steam mod that is not enabled in the game is unsubscribed (2 mods). Disable All Mods and the mods that Reenable previous mods will enable again are kept. Keep the game running until they leave the Mod Manager. This cannot be undone.",
+	"the Steam warning is wrong: " .. questions[1].text)
+assert(#uninstall_queue == 0 and #playset.subscribed_mods == 8, "Cancel still unsubscribed")
+assert(OptionsObj[DAM_Config.STEAM_UNSUBSCRIBE_OPTION] == false and steam_checkbox.checked == false, "Cancel left the option on")
+
+-- Connected, OK: every Steam mod that is not enabled is unsubscribed through the game's queue.
+question_response = "ok"
+steam_row:OnMouseButtonDown(nil, "L")
+assert(queued_ids() == "steam:SteamOff,steam:SteamOrphan" or queued_ids() == "steam:SteamOrphan,steam:SteamOff",
+	"wrong Steam uninstall queue: " .. queued_ids())
+assert(subscribed_ids() == "Alpha,DisableAllMods,SteamOn,DisableAllMods,SteamRemembered,PdxOff,PdxOn",
+	"wrong mods left the playset: " .. subscribed_ids())
+assert(DAM_State.HasPreviousMods() == true and ids_of(DAM_State.GetPreviousMods()) == "SteamRemembered",
+	"the snapshot lost its remembered mod")
+assert(OptionsObj[DAM_Config.STEAM_UNSUBSCRIBE_OPTION] == false and steam_checkbox.checked == false,
+	"the option stayed on after the unsubscription")
+assert(DAM_ModControl.IsBusy() == false, "the unsubscription left the operation busy")
+
+-- Again: the queued mods are not counted twice, so there is nothing left.
+questions = {}
+steam_row:OnMouseButtonDown(nil, "L")
+assert(#questions == 0 and messages[#messages].text == "There are no Steam mods to unsubscribe.", "no-op unsubscribe did not inform")
+
+-- Paradox works the same way and leaves Steam alone.
+logged_in.paradox = true
+questions = {}
+paradox_row:OnMouseButtonDown(nil, "L")
+assert(#questions == 1 and questions[1].text:find("your Paradox account", 1, true) and questions[1].text:find("(1 mod)", 1, true),
+	"the Paradox warning is wrong: " .. tostring(questions[1] and questions[1].text))
+assert(queued_ids():find("paradox:PdxOff", 1, true) and not queued_ids():find("PdxOn", 1, true),
+	"wrong Paradox uninstall queue: " .. queued_ids())
+assert(OptionsObj[DAM_Config.PARADOX_UNSUBSCRIBE_OPTION] == false, "the Paradox option stayed on")
+
+-- Turning the option off does nothing.
+questions, messages = {}, {}
+OptionsObj[DAM_Config.STEAM_UNSUBSCRIBE_OPTION] = true
+steam_row:OnMouseButtonDown(nil, "L")
+assert(#questions == 0 and #messages == 0, "turning the option off ran the unsubscription")
+
+-- German: the page follows the game's language.
+TranslationTable = tables.German
+assert(translate(steam_row.prop_meta.name) == "Mods auf Steam deabonnieren", "the option name is not translated")
+TranslationTable = {}
+question_response = "cancel"
+logged_in.steam, logged_in.paradox = false, false
+
+-- Removing the options restores every window and the category.
+assert(DAM_Options.RestoreVanillaBehavior() == true, "options restore failed")
+assert(#OptionsObject.properties == 1 and OptionsObject[DAM_Config.STEAM_UNSUBSCRIBE_OPTION] == nil,
+	"restore left the options on the options object")
+assert(#OptionsCategories == 1, "restore left the Mods category this mod created")
+assert(mods_list:ResolveId(DAM_Config.MODS_ENTRY_ID) == nil and entry_names(mods_list) == "Copy & Paste,Mute Notifications,Zeta Mod",
+	"restore left the entry: " .. entry_names(mods_list))
+assert(rawget(mods_list, "SortChildren") ~= nil and mods_list.SortChildren ~= nil, "restore broke the list")
+assert(page_list:ResolveId(DAM_Config.INFO_ENTRY_ID) == nil and #page_list == 0, "restore left page rows")
+assert(category_row.Text == "MOD OPTIONS", "restore left the category label")
+assert(DAM_Options.RestoreVanillaBehavior() == true, "repeated options restore failed")
+
+-- A Mods category created by another mod is shared and kept.
+local shared = { id = "Mods", display_name = "Mods", no_edit = true }
+OptionsCategories = { { id = "Audio", display_name = "Audio" }, shared }
+assert(DAM_Options.ApplyModBehavior() == true, "options apply with a shared category failed")
+assert(#OptionsCategories == 2 and shared.no_edit ~= true and shared.no_edit() == false, "the shared Mods category was not used")
+local shared_list = new_list({ Mode = "properties", mode_param = shared })
+OnMsg.XWindowRecreated(shared_list)
+assert(shared_list:ResolveId(DAM_Config.MODS_ENTRY_ID), "no entry in the shared Mods category")
+assert(DAM_Options.RestoreVanillaBehavior() == true and shared.no_edit == true and #OptionsCategories == 2,
+	"restore did not give the shared category back unchanged")
+assert(DAM_Lifecycle.ApplyModBehavior() == true, "reapply after the options checks failed")
+CurrentModStorageTable = {}
+
 -- A pending snapshot for the unload checks below.
 delete_playset()
 assert(DAM_ModControl.Toggle() == true, "disable before unload did not complete")
@@ -573,7 +973,7 @@ assert(ModManagerPlayset.AsyncDisableMod == vanilla_disable, "unload left the di
 assert(snapshot_before_unload == true and CurrentModStorageTable.restore_available == true,
 	"unload must keep a pending snapshot for the next enable")
 for _, name in ipairs({ "DAM_Main", "DAM_Lifecycle", "DAM_DisableGuard", "DAM_UI",
-	"DAM_ModControl", "DAM_State", "DAM_Debug", "DAM_Text", "DAM_Config" }) do
+	"DAM_ModControl", "DAM_State", "DAM_Debug", "DAM_Text", "DAM_Config", "DAM_Options" }) do
 	assert(_G[name] == nil, "unload left " .. name .. " behind")
 end
 reload_handler()

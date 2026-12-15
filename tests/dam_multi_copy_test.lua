@@ -16,7 +16,7 @@ local old_source_root = arg[2]
 local MOD_ID = "DisableAllMods"
 local FILES = {
 	"dam_config.lua", "dam_text.lua", "dam_debug.lua", "dam_state.lua", "dam_mod_control.lua",
-	"dam_ui.lua", "dam_disable_guard.lua", "dam_lifecycle.lua", "DisableAllMods.lua",
+	"dam_ui.lua", "dam_options.lua", "dam_disable_guard.lua", "dam_lifecycle.lua", "DisableAllMods.lua",
 }
 
 -- Engine services -------------------------------------------------------------
@@ -32,6 +32,7 @@ function T(id, text)
 	return { t_id = id, t_text = text }
 end
 function WriteModPersistentStorageTable() end
+function Untranslated(text) return { untranslated = text } end
 function GetLocalAndProvider(data) return data, nil end
 function GetDialog() return "mod-manager-dialog" end
 function GetDialogMode(window)

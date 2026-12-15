@@ -19,6 +19,26 @@ the Mod Manager.
   uninstall queue (`ModManager:QueueUninstall`) removes its files. Developer
   mods, which the trash button cannot delete either, stay. Mods that are
   deleted leave a pending **Reenable previous mods** snapshot.
+- **Options > Mods > Disable All Mods** holds **Info**, which describes the
+  mod, and two checkboxes that are off by default and never saved:
+  **Unsubscribe mods from Steam** and **Unsubscribe mods from Paradox**.
+  Ticking one checks that the account is connected (Steam:
+  `IsLoggedIn` of the Steam provider; Paradox: signed in to the Paradox
+  account) and otherwise shows a warning asking you to connect. When connected,
+  a **Warning** with **OK** and **Cancel** names how many mods will go. OK
+  unsubscribes every mod of that source that is not enabled in the game: the
+  disabled playset entries, plus installed mods of that source that are not in
+  the playset. `Disable All Mods` and the mods a pending **Reenable previous
+  mods** snapshot will enable again are kept. Each mod goes through
+  `ModManager:UnsubscribeMod` and, when installed, `ModManager:QueueUninstall`,
+  because the game hides its Steam and Paradox functions from mods. Keep the
+  game running until the mods leave the Mod Manager, since the game does not
+  keep its uninstall queue across a restart. The checkbox turns itself off again
+  after OK, Cancel or a message.
+- The **Mods** category is shared with the author's other mods (for example
+  Copy & Paste): each mod reuses the category if another mod or the game made
+  it, adds one entry, and keeps the entries sorted A to Z. The entry, the
+  category it created and the sort hook are removed when the mod unloads.
 - The buttons and the warning follow the game's language. Their texts are in
   `Mod/Code/dam_text.lua` with stable translation IDs; `Mod/Localization/`
   holds one table per official language besides English (Brazilian, French,
@@ -108,3 +128,13 @@ assets under `Images/`. Publish or deploy the contents of `Mod/`.
     names the count and the local Mods folder, press **Cancel** and confirm
     nothing changed, then press it again, press **OK**, and confirm every
     other mod leaves Installed Mods and its local folder is removed.
+11. Open **Options > Mods** and confirm **Disable All Mods** is listed in A to Z
+    order with the other mods' entries. Open it and confirm **Info**, then
+    **Unsubscribe mods from Steam**, then **Unsubscribe mods from Paradox**,
+    both unticked. Open **Info** and read the description.
+12. Tick **Unsubscribe mods from Steam** and confirm the warning names the
+    count. Press **Cancel** and confirm the box is unticked and nothing changed.
+    Signed out of Steam or Paradox, confirm the box shows the connect message.
+    Press **OK** only if you want those subscriptions removed, keep the game
+    running, and confirm they leave the Mod Manager and the Steam subscription
+    page.

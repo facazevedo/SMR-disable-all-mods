@@ -208,6 +208,7 @@ CurrentModDef = { id = "DisableAllMods", version = 15 }
 ModsLoaded = { CurrentModDef }
 CurrentModStorageTable = {}
 function WriteModPersistentStorageTable() end
+function Untranslated(text) return { untranslated = text } end
 local log_count = 0
 function ModLog() log_count = log_count + 1 end
 OnMsg = {}
@@ -237,7 +238,7 @@ rawset(sandbox, "rawget", function(t, key)
 end)
 assert(load("return rawget(_G, 'AccountStorage')", "=hidden", "t", sandbox)() == nil, "the sandbox exposes AccountStorage")
 for _, name in ipairs({
-	"dam_config", "dam_text", "dam_debug", "dam_state", "dam_mod_control", "dam_ui",
+	"dam_config", "dam_text", "dam_debug", "dam_state", "dam_mod_control", "dam_ui", "dam_options",
 	"dam_disable_guard", "dam_lifecycle", "DisableAllMods",
 }) do
 	assert(loadfile(payload .. "/" .. name .. ".lua", "t", sandbox))()

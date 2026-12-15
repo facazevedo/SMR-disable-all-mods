@@ -24,6 +24,10 @@ return {
 		'CodeFileName', "Code/dam_ui.lua",
 	}),
 	PlaceObj('ModItemCode', {
+		'name', "dam_options",
+		'CodeFileName', "Code/dam_options.lua",
+	}),
+	PlaceObj('ModItemCode', {
 		'name', "dam_disable_guard",
 		'CodeFileName', "Code/dam_disable_guard.lua",
 	}),

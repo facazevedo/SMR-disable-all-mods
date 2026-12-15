@@ -64,11 +64,16 @@ function DAM_Lifecycle.ApplyModBehavior()
 		return false
 	end
 
+	-- The options page is independent of the Mod Manager buttons: when the
+	-- options UI is unavailable (logged by DAM_Options) the buttons still work.
+	local options_applied = DAM_Options.ApplyModBehavior()
+
 	local was_applied = applied
 	applied = true
 	if was_applied ~= true then
 		DAM_Debug.Info("Lifecycle", "Applied mod behavior", {
 			control_enabled = DAM_Config.ENABLE_MOD_CONTROL,
+			options_applied = options_applied,
 			ui_enabled = DAM_Config.ENABLE_INSTALLED_MODS_BUTTON,
 		}, "DEBUG_LOGS")
 	else
@@ -87,14 +92,40 @@ end
 -- the player closed it with, and a pending snapshot stays stored for the next
 -- time this mod is enabled.
 function DAM_Lifecycle.RestoreVanillaBehavior()
+	local options_restored = restore_subsystem(DAM_Options.RestoreVanillaBehavior)
 	local ui_restored = restore_subsystem(DAM_UI.RestoreVanillaBehavior)
 	local guard_restored = restore_subsystem(DAM_DisableGuard.RestoreVanillaBehavior)
 	applied = false
 	DAM_Debug.Info("Lifecycle", "Restored vanilla Mod Manager behavior", {
 		guard_restored = guard_restored,
+		options_restored = options_restored,
 		ui_restored = ui_restored,
 	}, "DEBUG_LOGS")
-	return ui_restored == true and guard_restored == true
+	return ui_restored == true and guard_restored == true and options_restored == true
+end
+
+-- Runs an options UI hook of the active, applied copy; an error is logged and
+-- never reaches the game's menu code. The hook is named, not passed: after
+-- unload DAM_Options is gone and must not be read.
+local function run_options_hook(name, ...)
+	if is_active_copy ~= true or unloaded == true or applied ~= true then
+		return
+	end
+	local ok, err = pcall(DAM_Options[name], ...)
+	if ok ~= true then
+		DAM_Debug.Error("Lifecycle", "Options hook raised an engine error", {
+			error = err,
+			hook = name,
+		}, "DEBUG_OPTIONS")
+	end
+end
+
+function OnMsg.DialogSetMode(dialog, mode)
+	run_options_hook("DialogModeChanged", dialog, mode)
+end
+
+function OnMsg.XWindowRecreated(window)
+	run_options_hook("ContentRecreated", window)
 end
 
 -- The handlers of an inactive copy return without touching any DAM_* global:
@@ -125,6 +156,7 @@ function OnMsg.ModUnloadLua(mod_id)
 
 	DAM_Main = nil
 	DAM_Lifecycle = nil
+	DAM_Options = nil
 	DAM_DisableGuard = nil
 	DAM_UI = nil
 	DAM_ModControl = nil
