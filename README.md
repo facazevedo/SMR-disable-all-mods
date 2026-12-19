@@ -62,6 +62,15 @@ the Mod Manager.
   the last copy loaded owns them, and every copy receives `ModUnloadLua` for
   the shared id, so before version 21 deleting one copy failed with
   `Attempt to use an undefined global 'DAM_Lifecycle'`.
+- Saved games never require this mod. It changes only the interface and adds
+  nothing to a colony, and since version 24 `metadata.lua` sets
+  `optional_mod = true`. The game records that flag for each mod in a save
+  (`GetLoadedModsSavegameData`), and `GetMissingMods` skips optional mods, so
+  a save loads without **Disable All Mods**, and with no missing-mod warning,
+  whether the mod is disabled or uninstalled. A save made with version 23 or
+  older still names the mod as required if the mod is uninstalled (a disabled
+  copy that is still installed is enough); saving it again once with version 24
+  loaded removes that requirement.
 
 The canonical mod version is `Mod/metadata.lua`.
 
@@ -81,6 +90,13 @@ whose playset mod manager replaced the old Installed Mods template,
 
 The required Lua revision remains `350453`, matching the game's own
 `ModRequiredLuaRevision`.
+
+Version 24 was tested on Surviving Mars Relaunched **1.2.1** (Steam build
+27381670, Lua revision 413407) in both the retail (`Mars.exe`) and debug
+(`MarsDebug.exe`) builds, with the Machine Utopia DLC (`alan`) active: the
+Installed Mods buttons, the Delete warning, the Options > Mods page, unloading,
+and a save made with the mod that loads with no warning in both builds after
+the mod is turned off. The Mods category was also checked next to Copy & Paste.
 
 Run the local regression checks with Lua 5.4:
 
@@ -138,3 +154,6 @@ assets under `Images/`. Publish or deploy the contents of `Mod/`.
     Press **OK** only if you want those subscriptions removed, keep the game
     running, and confirm they leave the Mod Manager and the Steam subscription
     page.
+13. Start a colony with the mod enabled and save it. Turn the mod off (or
+    uninstall it), restart, and load that save: it must load with no
+    "missing or outdated mods" message.

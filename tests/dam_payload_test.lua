@@ -40,8 +40,10 @@ local items = load_payload_file("items.lua")
 assert(metadata.class == "ModDef", "metadata.lua did not return a ModDef")
 assert(metadata.id == "DisableAllMods", "metadata.lua has the wrong mod id")
 assert(metadata.author == "fredware", "metadata.lua has the wrong author")
-assert(metadata.version == 23, "metadata.lua has the wrong canonical version")
+assert(metadata.version == 24, "metadata.lua has the wrong canonical version")
 assert(metadata.saved_with_revision == 411514, "metadata.lua has the wrong editor save revision")
+-- Saved games must not require this interface-only mod (see dam_game_reference_test.lua).
+assert(metadata.optional_mod == true, "metadata.lua does not mark the mod optional for saved games")
 assert(
 	metadata.image == "Mod/DisableAllMods/Images/final_composed_preview.jpg",
 	"metadata.lua has the wrong mounted preview path"

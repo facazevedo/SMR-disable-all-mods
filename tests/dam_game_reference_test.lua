@@ -276,4 +276,58 @@ assert(ModManagerPlayset.AsyncDisableMod == vanilla_disable, "unload left the pl
 assert(#count_row == 2, "unload left the buttons on the page")
 assert(log_count == 0, "publication defaults emitted debug output")
 
+-- Saved games do not require this mod: metadata.lua sets optional_mod, the game
+-- records it in the save's mod list (GetLoadedModsSavegameData), and the game's
+-- own GetMissingMods never reports it once it is disabled or uninstalled.
+local savegame_source = read_reference("CommonLua/SavegameMetadata.lua")
+assert(savegame_source:find("optional = mod.optional_mod,", 1, true), "saves no longer record optional mods")
+assert(savegame_source:find("GetMissingMods(metadata.active_mods, missing_mods_list)", 1, true),
+	"loading a save no longer checks its mods with GetMissingMods")
+assert(read_reference("CommonLua/UI/SaveLoadUI.lua"):find("GetMissingMods(data.active_mods)", 1, true),
+	"the load menu no longer marks missing mods with GetMissingMods")
+assert(load(source_between(savegame_source, "function GetMissingMods(active_mods, missing_mods)",
+	"function GetMissingMods(active_mods, missing_mods)"), "@game/GetMissingMods"))()
+
+function PlaceObj(class_name, properties)
+	local result = { class = class_name }
+	for index = 1, #properties, 2 do result[properties[index]] = properties[index + 1] end
+	return result
+end
+function set(...)
+	local result = {}
+	for index = 1, select("#", ...) do result[select(index, ...)] = true end
+	return result
+end
+local metadata = assert(loadfile(payload .. "/../metadata.lua"))()
+function table.find_value(list, key, value)
+	local index = table.find(list, key, value)
+	return index and list[index]
+end
+function table.copy(source)
+	local result = {}
+	for key, value in pairs(source) do result[key] = value end
+	return result
+end
+function g_ModManager:GetAllModData() return {} end
+function GetModBlacklistedReason() end
+Platform = { developer = false }
+ModMinLuaRevision = 350453
+max_int = math.maxinteger
+ModsLoaded = {}
+
+local function saved_entry(id, provider_id, optional)
+	return { id = id, title = id, provider = "local", provider_id = provider_id, version = metadata.version,
+		lua_revision = metadata.lua_revision, optional = optional }
+end
+-- A save made with this version, the mod since uninstalled.
+assert(GetMissingMods({ saved_entry("DisableAllMods", "AppData/Mods/gone/", metadata.optional_mod) }) == nil,
+	"a save reports Disable All Mods missing after it is uninstalled")
+-- A save made before this version, the mod installed but disabled: the installed ModDef decides.
+self_data.optional_mod, self_data.version = metadata.optional_mod, metadata.version
+assert(GetMissingMods({ saved_entry("DisableAllMods", "AppData/Mods/disable-all-mods/", nil) }) == nil,
+	"a save reports Disable All Mods missing while it is installed but disabled")
+-- Control: a mod that is not optional is still reported, so the check above is meaningful.
+local missing = GetMissingMods({ saved_entry("Gamma", "AppData/Mods/gamma/", nil) })
+assert(missing and #missing == 1 and missing[1].id == "Gamma", "the game no longer reports missing mods")
+
 print("dam_game_reference_test: PASS (engine services stubbed; no in-game verification)")
