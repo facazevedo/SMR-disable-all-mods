@@ -74,10 +74,12 @@ the Mod Manager.
 
 The canonical mod version is `Mod/metadata.lua`.
 
-Version 22 is published on Steam and Paradox Mods (Paradox version 6, shown
-as 0.00-021: the Mod Editor saves after a Paradox upload, which bumped the
-version before the Steam upload). It targets Surviving Mars Relaunched
-**1.2** (Lua revision 411514),
+Version 24 is published on Steam and Paradox Mods (Paradox version 7). Both
+stores ship the same version 24, and Paradox shows it as the whole number
+`24`: the upload sent the version number itself instead of the Mod Editor's
+`0.00-024` format, and recorded the new Paradox version without the editor's
+version + 1, which had made Paradox and Steam differ up to version 22. It
+targets Surviving Mars Relaunched **1.2** (Lua revision 411514),
 whose playset mod manager replaced the old Installed Mods template,
 `ModUI_Entry`, and `TurnModOff`. The mod now:
 
